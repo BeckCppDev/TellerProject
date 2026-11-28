@@ -15,6 +15,7 @@ target_sources(TellerLibrary
       src/Teller/Audio/Audio.hpp
       src/Teller/Input/ButtonState.hpp
       src/Teller/Input/Input.hpp
+      src/Teller/Input/Keyboard.hpp
       src/Teller/Loop/LoopCtrl.hpp
       src/Teller/Random/Randomizer.hpp
       src/Teller/Smooth/Change.hpp
@@ -49,6 +50,8 @@ target_sources(TellerLibrary
     impl/Graphics/DrawBus.hpp
     impl/Input/Input.cpp
     impl/Input/InputBus.hpp
+    impl/Input/InputState.hpp
+    impl/Input/Keyboard.cpp
     impl/Loop/ClockInternal.hpp
     impl/Loop/LoopCtrl.cpp
     impl/Random/Randomizer.cpp

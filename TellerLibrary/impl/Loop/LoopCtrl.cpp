@@ -2,6 +2,7 @@
 
 #include <Audio/AudioBus.hpp>
 #include <Graphics/DrawBus.hpp>
+#include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Smooth/Transition.hpp>
 #include <Window/WindowInternal.hpp>
@@ -193,6 +194,7 @@ namespace Teller
     Internal::advanceTransitions();
     ++Internal::clockState.frames;
     Internal::processEvents();
+    Internal::commitInputs();
   }
 
   LoopCycle LoopCtrl::getCycle() const

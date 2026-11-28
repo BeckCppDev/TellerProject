@@ -913,7 +913,7 @@ namespace Teller
     {
       Internal::closeWindow(*state_);
     }
-    Internal::releaseInputSubscriptions(this);
+    Internal::disconnectInputs(this);
     if (state_->videoInitialized)
     {
       SDL_QuitSubSystem(SDL_INIT_VIDEO);

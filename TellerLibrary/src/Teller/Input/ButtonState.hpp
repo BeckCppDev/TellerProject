@@ -2,7 +2,8 @@
 
 namespace Teller
 {
-  // 値はInput::update()で切り替わり、次のupdate()まで変わらない
+  // 値はLoopCtrl::update()で切り替わり、次のLoopCtrl::update()まで変わらない
+  // toggleだけは、Input::resetToggle()でその場でfalseに戻る
   struct ButtonState
   {
     // 押された直後の1周期だけtrue

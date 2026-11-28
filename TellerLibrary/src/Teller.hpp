@@ -9,6 +9,7 @@
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Input/ButtonState.hpp>
 #include <Teller/Input/Input.hpp>
+#include <Teller/Input/Keyboard.hpp>
 #include <Teller/Loop/LoopCtrl.hpp>
 #include <Teller/Random/Randomizer.hpp>
 #include <Teller/Smooth/Change.hpp>
