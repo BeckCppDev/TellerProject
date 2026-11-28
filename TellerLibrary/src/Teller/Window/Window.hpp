@@ -54,7 +54,7 @@ namespace Teller
     explicit Window(std::string_view title);
 
     // 幅と高さは、ゲーム画面とウインドウの両方の大きさになる
-    // どちらかが0以下のときは、警告を出して幅640、高さ480にする
+    // どちらかが0以下、NaN、無限大、intに収まらない値のときは、警告を出して幅640、高さ480にする
     explicit Window(std::string_view title, Pixels width, Pixels height);
     virtual ~Window();
 
@@ -84,7 +84,7 @@ namespace Teller
     // ウインドウの大きさだけを変え、ゲーム画面の大きさは変えない
     // ウインドウの中心は動かさない
     // 縦横比を固定している間は、もう一方の辺も合わせて変える
-    // 0以下と、最小と最大の範囲外は警告を出して何もしない
+    // 0以下、NaN、無限大、intに収まらない値と、最小と最大の範囲外は警告を出して何もしない
     // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setWidth(Pixels width);
     virtual Change setHeight(Pixels height);
@@ -134,7 +134,7 @@ namespace Teller
     [[nodiscard]] virtual int getScreenHeight() const;
 
     // ゲーム画面の大きさだけを変え、ウインドウの大きさは変えない
-    // expandのときと0以下は、警告を出して何もしない
+    // expandのときと、0以下、NaN、無限大、intに収まらない値は、警告を出して何もしない
     // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setScreenWidth(Pixels width);
     virtual Change setScreenHeight(Pixels height);
@@ -145,6 +145,7 @@ namespace Teller
     [[nodiscard]] virtual int getX() const;
     [[nodiscard]] virtual int getY() const;
 
+    // NaN、無限大、intに収まらない値は警告を出して何もしない
     // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);

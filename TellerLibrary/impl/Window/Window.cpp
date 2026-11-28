@@ -2,7 +2,6 @@
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Units/ColorAccess.hpp>
-#include <Units/TruncatedPixels.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +40,18 @@ namespace Teller::Internal
       }
       warned = true;
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size greater than 0, but %g was given, so nothing is changed", function, value);
+#endif
+    }
+
+    void warnNotInt([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] double value)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a value that fits in int, but %g was given, so nothing is changed", function, value);
 #endif
     }
 
@@ -90,6 +101,22 @@ namespace Teller::Internal
       warned = true;
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size %s, but %d was given, so nothing is changed", function, isMinimum ? "not larger than the maximum" : "not smaller than the minimum", px);
 #endif
+    }
+
+    // 0の方向へ切り捨てる
+    // NaN、無限大、intに収まらない値は空を返す
+    std::optional<int> intPx(Pixels length)
+    {
+      const double px = length.value();
+      // 切り捨ててintの端になる値までを受け付ける
+      const double lower = static_cast<double>((std::numeric_limits<int>::min)()) - 1.0;
+      const double upper = static_cast<double>((std::numeric_limits<int>::max)()) + 1.0;
+      // NaNは比較が常にfalseになるのでここで弾かれる
+      if (!(px > lower && px < upper))
+      {
+        return std::nullopt;
+      }
+      return static_cast<int>(px);
     }
 
     // NaN、無限大、intに収まらない値、切り捨てて0以下になる値は空を返す
@@ -838,9 +865,23 @@ namespace Teller
   Window::Window(std::string_view title, Pixels width, Pixels height)
     : state_(std::make_unique<Internal::WindowState>())
   {
-    int widthPx = Internal::truncatedPx(width);
-    int heightPx = Internal::truncatedPx(height);
-    if (widthPx <= 0 || heightPx <= 0)
+    // 警告は理由ごとに1回出す
+    const std::optional<int> checkedWidth = Internal::intPx(width);
+    const std::optional<int> checkedHeight = Internal::intPx(height);
+    int widthPx = Internal::defaultWidth;
+    int heightPx = Internal::defaultHeight;
+    if (!checkedWidth || !checkedHeight)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: the width and height must fit in int, but %g x %g was given, so %d x %d is used", width.value(), height.value(), Internal::defaultWidth, Internal::defaultHeight);
+      }
+#endif
+    }
+    else if (*checkedWidth <= 0 || *checkedHeight <= 0)
     {
 #ifndef NDEBUG
       static bool warned = false;
@@ -850,8 +891,11 @@ namespace Teller
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: the width and height must be greater than 0, but %g x %g was given, so %d x %d is used", width.value(), height.value(), Internal::defaultWidth, Internal::defaultHeight);
       }
 #endif
-      widthPx = Internal::defaultWidth;
-      heightPx = Internal::defaultHeight;
+    }
+    else
+    {
+      widthPx = *checkedWidth;
+      heightPx = *checkedHeight;
     }
 
     Internal::WindowSettings& settings = state_->settings;
@@ -996,38 +1040,50 @@ namespace Teller
 
   Change Window::setWidth(Pixels width)
   {
-    const int px = Internal::truncatedPx(width);
-    if (px <= 0)
+    const std::optional<int> px = Internal::intPx(width);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setWidth", width.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    if (*px <= 0)
     {
       static bool warned = false;
       Internal::warnNotPositive(warned, "setWidth", width.value());
       return Change(state_->ignoredTransition, 0.0);
     }
-    if (!Internal::isWithinLimits(px, state_->settings.minWidth, state_->settings.maxWidth))
+    if (!Internal::isWithinLimits(*px, state_->settings.minWidth, state_->settings.maxWidth))
     {
       static bool warned = false;
-      Internal::warnOutsideLimits(warned, "setWidth", px);
+      Internal::warnOutsideLimits(warned, "setWidth", *px);
       return Change(state_->ignoredTransition, 0.0);
     }
-    return Change(state_->widthTransition, px);
+    return Change(state_->widthTransition, *px);
   }
 
   Change Window::setHeight(Pixels height)
   {
-    const int px = Internal::truncatedPx(height);
-    if (px <= 0)
+    const std::optional<int> px = Internal::intPx(height);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setHeight", height.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    if (*px <= 0)
     {
       static bool warned = false;
       Internal::warnNotPositive(warned, "setHeight", height.value());
       return Change(state_->ignoredTransition, 0.0);
     }
-    if (!Internal::isWithinLimits(px, state_->settings.minHeight, state_->settings.maxHeight))
+    if (!Internal::isWithinLimits(*px, state_->settings.minHeight, state_->settings.maxHeight))
     {
       static bool warned = false;
-      Internal::warnOutsideLimits(warned, "setHeight", px);
+      Internal::warnOutsideLimits(warned, "setHeight", *px);
       return Change(state_->ignoredTransition, 0.0);
     }
-    return Change(state_->heightTransition, px);
+    return Change(state_->heightTransition, *px);
   }
 
   int Window::getMinWidth() const
@@ -1192,14 +1248,20 @@ namespace Teller
       Internal::warnIgnoredInExpand(warned, "setScreenWidth");
       return Change(state_->ignoredTransition, 0.0);
     }
-    const int px = Internal::truncatedPx(width);
-    if (px <= 0)
+    const std::optional<int> px = Internal::intPx(width);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setScreenWidth", width.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    if (*px <= 0)
     {
       static bool warned = false;
       Internal::warnNotPositive(warned, "setScreenWidth", width.value());
       return Change(state_->ignoredTransition, 0.0);
     }
-    return Change(state_->screenWidthTransition, px);
+    return Change(state_->screenWidthTransition, *px);
   }
 
   Change Window::setScreenHeight(Pixels height)
@@ -1210,14 +1272,20 @@ namespace Teller
       Internal::warnIgnoredInExpand(warned, "setScreenHeight");
       return Change(state_->ignoredTransition, 0.0);
     }
-    const int px = Internal::truncatedPx(height);
-    if (px <= 0)
+    const std::optional<int> px = Internal::intPx(height);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setScreenHeight", height.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    if (*px <= 0)
     {
       static bool warned = false;
       Internal::warnNotPositive(warned, "setScreenHeight", height.value());
       return Change(state_->ignoredTransition, 0.0);
     }
-    return Change(state_->screenHeightTransition, px);
+    return Change(state_->screenHeightTransition, *px);
   }
 
   int Window::getX() const
@@ -1240,12 +1308,26 @@ namespace Teller
 
   Change Window::setX(Pixels x)
   {
-    return Change(state_->xTransition, Internal::truncatedPx(x));
+    const std::optional<int> px = Internal::intPx(x);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setX", x.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->xTransition, *px);
   }
 
   Change Window::setY(Pixels y)
   {
-    return Change(state_->yTransition, Internal::truncatedPx(y));
+    const std::optional<int> px = Internal::intPx(y);
+    if (!px)
+    {
+      static bool warned = false;
+      Internal::warnNotInt(warned, "setY", y.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->yTransition, *px);
   }
 
   bool Window::isResizable() const
