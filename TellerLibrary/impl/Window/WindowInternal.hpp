@@ -24,6 +24,15 @@ namespace Teller::Internal
     int x = 0;
     int y = 0;
 
+    // 0は制限なしで、SDL3の関数にもそのまま渡せる
+    int minWidth = 0;
+    int minHeight = 0;
+    int maxWidth = 0;
+    int maxHeight = 0;
+
+    // 幅÷高さで、0は固定しない
+    double aspectRatio = 0.0;
+
     bool resizable = false;
     Resize resizeMode = Resize::scale;
 
@@ -66,6 +75,14 @@ namespace Teller::Internal
     Transition yTransition;
     Transition screenWidthTransition;
     Transition screenHeightTransition;
+    Transition minWidthTransition;
+    Transition minHeightTransition;
+    Transition maxWidthTransition;
+    Transition maxHeightTransition;
+    Transition aspectRatioTransition;
+
+    // 0xRRGGBBの数値として変化させる
+    Transition backgroundColorTransition;
 
     // 受け付けない値を渡されたセッターが返す、何も変えない変化
     Transition ignoredTransition;

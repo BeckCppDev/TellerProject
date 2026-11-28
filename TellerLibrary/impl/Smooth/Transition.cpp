@@ -157,7 +157,15 @@ namespace Teller::Internal
     }
 
     const double t = static_cast<double>(elapsedTicks_) / static_cast<double>(totalTicks_);
-    handlers_.apply(from_ + (to_ - from_) * ease(easing_, t));
+    const double progress = ease(easing_, t);
+    if (handlers_.mix)
+    {
+      handlers_.apply(handlers_.mix(from_, to_, progress));
+    }
+    else
+    {
+      handlers_.apply(from_ + (to_ - from_) * progress);
+    }
     // OSが値を直すことがあるので、反映した値ではなく読み直した値を覚える
     lastRead_ = handlers_.read();
   }

@@ -19,6 +19,9 @@ namespace Teller::Internal
       std::function<void(double)> apply;
       // falseのときは時間をかけずに反映する
       std::function<bool()> canSmooth;
+      // 色のように複数の値を詰めた数値の補間に使い、空のときは線形に補間する
+      // progressはイージング後の値で、outBackでは0から1の外に出る
+      std::function<double(double from, double to, double progress)> mix;
     };
 
     explicit Transition(Handlers handlers);

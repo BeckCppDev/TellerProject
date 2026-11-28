@@ -19,6 +19,7 @@
 #include <Teller/Units/Degrees.hpp>
 #include <Teller/Units/FramesPerSecond.hpp>
 #include <Teller/Units/LettersPerSecond.hpp>
+#include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Number.hpp>
 #include <Teller/Units/Pixels.hpp>
 #include <Teller/Units/Position.hpp>

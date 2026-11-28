@@ -5,6 +5,11 @@
 
 namespace Teller
 {
+  namespace Internal
+  {
+    struct ColorAccess;
+  }
+
   // "#RRGGBB"の文字列か、Color::blackなどの定数で指定する
   class Color
   {
@@ -45,6 +50,19 @@ namespace Teller
     static const Color magenta;
 
   private:
+    // 実行中に計算した色を作るためのもので、ライブラリの内部からだけ使う
+    friend struct Internal::ColorAccess;
+
+    // 文字列から作るコンストラクタと区別する
+    struct RgbTag
+    {
+    };
+
+    constexpr Color(RgbTag, std::uint32_t rgb) noexcept
+      : rgb_(rgb)
+    {
+    }
+
     // constevalの中でthrowに達すると、その呼び出しがコンパイルエラーになる
     static consteval std::uint32_t hexDigit(char c)
     {

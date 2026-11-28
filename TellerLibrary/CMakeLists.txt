@@ -26,6 +26,7 @@ target_sources(TellerLibrary
       src/Teller/Units/FramesPerSecond.hpp
       src/Teller/Units/LettersPerSecond.hpp
       src/Teller/Units/Literals.hpp
+      src/Teller/Units/NoLimit.hpp
       src/Teller/Units/Number.hpp
       src/Teller/Units/Pixels.hpp
       src/Teller/Units/Position.hpp
@@ -58,6 +59,7 @@ target_sources(TellerLibrary
     impl/Text/FontFile.hpp
     impl/Text/TextMarkup.cpp
     impl/Text/TextMarkup.hpp
+    impl/Units/ColorAccess.hpp
     impl/Units/TruncatedPixels.hpp
     impl/Window/Window.cpp
     impl/Window/WindowInternal.hpp

@@ -1,9 +1,16 @@
 #include <Window/WindowInternal.hpp>
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
+#include <Units/ColorAccess.hpp>
 #include <Units/TruncatedPixels.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
+#include <optional>
+
+// Windows.hのマクロに書き換えられることを防ぐため、maxとminに括弧を付けること
 
 namespace Teller::Internal
 {
@@ -47,6 +54,134 @@ namespace Teller::Internal
       warned = true;
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() does nothing while the resize mode is expand", function);
 #endif
+    }
+
+    void warnUnusableSize([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] double value)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size from 1 to %d, but %g was given, so nothing is changed", function, (std::numeric_limits<int>::max)(), value);
+#endif
+    }
+
+    void warnOutsideLimits([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] int px)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size between the minimum and maximum, but %d was given, so nothing is changed", function, px);
+#endif
+    }
+
+    void warnLimitsCrossed([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] int px, [[maybe_unused]] bool isMinimum)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size %s, but %d was given, so nothing is changed", function, isMinimum ? "not larger than the maximum" : "not smaller than the minimum", px);
+#endif
+    }
+
+    // NaN、無限大、intに収まらない値、切り捨てて0以下になる値は空を返す
+    std::optional<int> usableSizePx(Pixels length)
+    {
+      const double px = length.value();
+      // NaNは比較が常にfalseになるのでここで弾かれる
+      const double limit = static_cast<double>((std::numeric_limits<int>::max)()) + 1.0;
+      if (!(px >= 1.0 && px < limit))
+      {
+        return std::nullopt;
+      }
+      return static_cast<int>(px);
+    }
+
+    // 0は制限なし
+    bool isWithinLimits(int px, int minimum, int maximum)
+    {
+      if (minimum > 0 && px < minimum)
+      {
+        return false;
+      }
+      return maximum == 0 || px <= maximum;
+    }
+
+    // oppositeは反対側の制限で、0は制限なし
+    // 使えない値は警告を出して空を返す
+    std::optional<int> checkLimitPx(Pixels length, bool isMinimum, int opposite, const char* function, bool& unusableWarned, bool& crossedWarned)
+    {
+      const std::optional<int> px = usableSizePx(length);
+      if (!px)
+      {
+        warnUnusableSize(unusableWarned, function, length.value());
+        return std::nullopt;
+      }
+      const bool crossed = isMinimum ? *px > opposite : *px < opposite;
+      if (opposite > 0 && crossed)
+      {
+        warnLimitsCrossed(crossedWarned, function, *px, isMinimum);
+        return std::nullopt;
+      }
+      return px;
+    }
+
+    // SDL3がSDL_SetWindowSize()で縦横比を確かめる計算に合わせ、floatで四捨五入する
+    int heightForWidth(double aspectRatio, int width)
+    {
+      const int height = static_cast<int>(SDL_roundf(static_cast<float>(width) / static_cast<float>(aspectRatio)));
+      return (std::max)(height, 1);
+    }
+
+    int widthForHeight(double aspectRatio, int height)
+    {
+      const int width = static_cast<int>(SDL_roundf(static_cast<float>(height) * static_cast<float>(aspectRatio)));
+      return (std::max)(width, 1);
+    }
+
+    // open()の前の大きさを、open()でSDL3が直す大きさと一致させる
+    // SDL3のSDL_SetWindowSize()と同じく、縦横比ではみ出した辺を縮めてから最小と最大に収める
+    void constrainSettingsSize(WindowSettings& settings)
+    {
+      int& width = settings.width;
+      int& height = settings.height;
+      if (settings.aspectRatio > 0.0)
+      {
+        const float aspect = static_cast<float>(settings.aspectRatio);
+        const float now = static_cast<float>(width) / static_cast<float>(height);
+        if (now > aspect)
+        {
+          width = static_cast<int>(SDL_roundf(static_cast<float>(height) * aspect));
+        }
+        else if (now < aspect)
+        {
+          height = static_cast<int>(SDL_roundf(static_cast<float>(width) / aspect));
+        }
+      }
+      if (settings.minWidth > 0)
+      {
+        width = (std::max)(width, settings.minWidth);
+      }
+      if (settings.maxWidth > 0)
+      {
+        width = (std::min)(width, settings.maxWidth);
+      }
+      if (settings.minHeight > 0)
+      {
+        height = (std::max)(height, settings.minHeight);
+      }
+      if (settings.maxHeight > 0)
+      {
+        height = (std::min)(height, settings.maxHeight);
+      }
     }
 
     // SDL3の中で参照カウントされるので、Windowごとに呼んでよい
@@ -163,6 +298,78 @@ namespace Teller::Internal
       return state.gameHeight;
     }
 
+    // open()の前は設定値を、後は実際の値を返す
+    int currentWidth(const WindowState& state)
+    {
+      return state.handle == nullptr ? state.settings.width : readWidth(state);
+    }
+
+    int currentHeight(const WindowState& state)
+    {
+      return state.handle == nullptr ? state.settings.height : readHeight(state);
+    }
+
+    // 以下の4つと縦横比は.smooth()の始点として読む
+    // 制限がないときは今の大きさから始め、最大などが0に近い値を通ってウインドウが潰れることを防ぐ
+    int readMinWidth(const WindowState& state)
+    {
+      return state.settings.minWidth > 0 ? state.settings.minWidth : currentWidth(state);
+    }
+
+    int readMinHeight(const WindowState& state)
+    {
+      return state.settings.minHeight > 0 ? state.settings.minHeight : currentHeight(state);
+    }
+
+    int readMaxWidth(const WindowState& state)
+    {
+      return state.settings.maxWidth > 0 ? state.settings.maxWidth : currentWidth(state);
+    }
+
+    int readMaxHeight(const WindowState& state)
+    {
+      return state.settings.maxHeight > 0 ? state.settings.maxHeight : currentHeight(state);
+    }
+
+    double readAspectRatio(const WindowState& state)
+    {
+      if (state.settings.aspectRatio > 0.0)
+      {
+        return state.settings.aspectRatio;
+      }
+      return static_cast<double>(currentWidth(state)) / static_cast<double>(currentHeight(state));
+    }
+
+    // 0xRRGGBBの整数はdoubleで誤差なく表せる
+    double readBackgroundColor(const WindowState& state)
+    {
+      return static_cast<double>(ColorAccess::toRgb(state.settings.backgroundColor));
+    }
+
+    // 0xRRGGBBのまま補間すると色が崩れるので、赤、緑、青ごとに補間する
+    double mixColor(double from, double to, double progress)
+    {
+      const auto fromRgb = static_cast<std::uint32_t>(from);
+      const auto toRgb = static_cast<std::uint32_t>(to);
+      std::uint32_t mixed = 0;
+      // 16は赤、8は緑、0は青の位置
+      for (int shift = 16; shift >= 0; shift -= 8)
+      {
+        const double start = static_cast<double>((fromRgb >> shift) & 0xFFu);
+        const double end = static_cast<double>((toRgb >> shift) & 0xFFu);
+        // outBackでは0から255の外に出る
+        const long channel = std::clamp(std::lround(start + (end - start) * progress), 0L, 255L);
+        mixed |= static_cast<std::uint32_t>(channel) << shift;
+      }
+      return static_cast<double>(mixed);
+    }
+
+    void applyBackgroundColor(WindowState& state, double rgb)
+    {
+      // 描くたびにこの値で塗る
+      state.settings.backgroundColor = ColorAccess::fromRgb(static_cast<std::uint32_t>(rgb));
+    }
+
     void applyFullscreen(WindowState& state)
     {
       if (state.settings.fullscreen == FullscreenMode::windowed)
@@ -220,6 +427,12 @@ namespace Teller::Internal
       state.yTransition.cancel();
       state.screenWidthTransition.cancel();
       state.screenHeightTransition.cancel();
+      state.minWidthTransition.cancel();
+      state.minHeightTransition.cancel();
+      state.maxWidthTransition.cancel();
+      state.maxHeightTransition.cancel();
+      state.aspectRatioTransition.cancel();
+      state.backgroundColorTransition.cancel();
 
       removeDrawListener(state);
 
@@ -236,37 +449,147 @@ namespace Teller::Internal
       state.handle = nullptr;
     }
 
-    // SDL3は大きさを変えても左上を保つので、位置を決め直して中心を保つ
+    // SDL3は大きさを変えても左上を保つので、resizeの後に位置を決め直して中心を保つ
+    // 開いているときだけ呼ぶ
+    template <typename F>
+    void resizeKeepingCenter(WindowState& state, F&& resize)
+    {
+      const DesktopOrigin origin = readDesktopOrigin();
+      const OsWindowState before = readOsWindowState(state.handle);
+      const int centerX = toTellerX(before.x, before.width, origin);
+      const int centerY = toTellerY(before.y, before.height, origin);
+      resize();
+      // OSやSDL3が大きさを直すことがあるので読み直す
+      const OsWindowState after = readOsWindowState(state.handle);
+      SDL_SetWindowPosition(state.handle, toSdlX(centerX, after.width, origin), toSdlY(centerY, after.height, origin));
+    }
+
     void applyWidth(WindowState& state, int px)
     {
-      state.settings.width = px;
+      WindowSettings& settings = state.settings;
+      settings.width = px;
+      // 縦横比を固定しているときは高さも変える
+      const bool keepsRatio = settings.aspectRatio > 0.0;
+      if (keepsRatio)
+      {
+        settings.height = heightForWidth(settings.aspectRatio, px);
+      }
       if (state.handle == nullptr)
       {
         return;
       }
-      const DesktopOrigin origin = readDesktopOrigin();
-      const OsWindowState before = readOsWindowState(state.handle);
-      const int centerX = toTellerX(before.x, before.width, origin);
-      // もう一方の軸はプレイヤーが変えている可能性があるので実際の値を使う
-      SDL_SetWindowSize(state.handle, px, before.height);
-      // OSが大きさを直すことがあるので読み直す
-      const OsWindowState after = readOsWindowState(state.handle);
-      SDL_SetWindowPosition(state.handle, toSdlX(centerX, after.width, origin), after.y);
+      resizeKeepingCenter(state, [&]
+      {
+        // もう一方の軸はプレイヤーが変えている可能性があるので実際の値を使う
+        const int height = keepsRatio ? settings.height : readHeight(state);
+        SDL_SetWindowSize(state.handle, px, height);
+      });
     }
 
     void applyHeight(WindowState& state, int px)
     {
-      state.settings.height = px;
+      WindowSettings& settings = state.settings;
+      settings.height = px;
+      const bool keepsRatio = settings.aspectRatio > 0.0;
+      if (keepsRatio)
+      {
+        settings.width = widthForHeight(settings.aspectRatio, px);
+      }
       if (state.handle == nullptr)
       {
         return;
       }
-      const DesktopOrigin origin = readDesktopOrigin();
-      const OsWindowState before = readOsWindowState(state.handle);
-      const int centerY = toTellerY(before.y, before.height, origin);
-      SDL_SetWindowSize(state.handle, before.width, px);
-      const OsWindowState after = readOsWindowState(state.handle);
-      SDL_SetWindowPosition(state.handle, after.x, toSdlY(centerY, after.height, origin));
+      resizeKeepingCenter(state, [&]
+      {
+        const int width = keepsRatio ? settings.width : readWidth(state);
+        SDL_SetWindowSize(state.handle, width, px);
+      });
+    }
+
+    // SDL3はこれらの関数の中で今の大きさを制限に収め直す
+    // 開いていないときは設定値の大きさを同じように直す
+    void applyMinimumSize(WindowState& state)
+    {
+      WindowSettings& settings = state.settings;
+      if (state.handle == nullptr)
+      {
+        constrainSettingsSize(settings);
+        return;
+      }
+      resizeKeepingCenter(state, [&]
+      {
+        if (!SDL_SetWindowMinimumSize(state.handle, settings.minWidth, settings.minHeight))
+        {
+          logError("SDL_SetWindowMinimumSize");
+        }
+      });
+    }
+
+    void applyMaximumSize(WindowState& state)
+    {
+      WindowSettings& settings = state.settings;
+      if (state.handle == nullptr)
+      {
+        constrainSettingsSize(settings);
+        return;
+      }
+      resizeKeepingCenter(state, [&]
+      {
+        if (!SDL_SetWindowMaximumSize(state.handle, settings.maxWidth, settings.maxHeight))
+        {
+          logError("SDL_SetWindowMaximumSize");
+        }
+      });
+    }
+
+    void applyAspectRatioSetting(WindowState& state)
+    {
+      WindowSettings& settings = state.settings;
+      if (state.handle == nullptr)
+      {
+        constrainSettingsSize(settings);
+        return;
+      }
+      resizeKeepingCenter(state, [&]
+      {
+        // 最小と最大に同じ値を渡すと、その比に固定する
+        const float aspect = static_cast<float>(settings.aspectRatio);
+        if (!SDL_SetWindowAspectRatio(state.handle, aspect, aspect))
+        {
+          logError("SDL_SetWindowAspectRatio");
+        }
+      });
+    }
+
+    // 以下の5つは0で制限を外す
+    void applyMinWidth(WindowState& state, int px)
+    {
+      state.settings.minWidth = px;
+      applyMinimumSize(state);
+    }
+
+    void applyMinHeight(WindowState& state, int px)
+    {
+      state.settings.minHeight = px;
+      applyMinimumSize(state);
+    }
+
+    void applyMaxWidth(WindowState& state, int px)
+    {
+      state.settings.maxWidth = px;
+      applyMaximumSize(state);
+    }
+
+    void applyMaxHeight(WindowState& state, int px)
+    {
+      state.settings.maxHeight = px;
+      applyMaximumSize(state);
+    }
+
+    void applyAspectRatio(WindowState& state, double ratio)
+    {
+      state.settings.aspectRatio = ratio;
+      applyAspectRatioSetting(state);
     }
 
     void applyX(WindowState& state, int px)
@@ -339,6 +662,32 @@ namespace Teller::Internal
       };
     }
 
+    // 小数のまま扱う値に使う
+    Transition::Handlers makeRealHandlers(WindowState& state, double (*read)(const WindowState&), void (*apply)(WindowState&, double))
+    {
+      return {
+        .read = [&state, read]
+        {
+          return read(state);
+        },
+        .apply = [&state, apply](double value)
+        {
+          apply(state, value);
+        },
+        .canSmooth = [&state]
+        {
+          return canSmooth(state);
+        },
+      };
+    }
+
+    Transition::Handlers makeColorHandlers(WindowState& state)
+    {
+      Transition::Handlers handlers = makeRealHandlers(state, readBackgroundColor, applyBackgroundColor);
+      handlers.mix = mixColor;
+      return handlers;
+    }
+
     WindowState* findState(SDL_WindowID id)
     {
       SDL_Window* handle = SDL_GetWindowFromID(id);
@@ -357,6 +706,12 @@ namespace Teller::Internal
     , yTransition(makeHandlers(*this, readY, applyY))
     , screenWidthTransition(makeHandlers(*this, readScreenWidth, applyScreenWidth))
     , screenHeightTransition(makeHandlers(*this, readScreenHeight, applyScreenHeight))
+    , minWidthTransition(makeHandlers(*this, readMinWidth, applyMinWidth))
+    , minHeightTransition(makeHandlers(*this, readMinHeight, applyMinHeight))
+    , maxWidthTransition(makeHandlers(*this, readMaxWidth, applyMaxWidth))
+    , maxHeightTransition(makeHandlers(*this, readMaxHeight, applyMaxHeight))
+    , aspectRatioTransition(makeRealHandlers(*this, readAspectRatio, applyAspectRatio))
+    , backgroundColorTransition(makeColorHandlers(*this))
     , ignoredTransition({
         .read = []
         {
@@ -570,6 +925,20 @@ namespace Teller
     Internal::applyResizeMode(*state_);
     Internal::addDrawListener(*state_);
 
+    // 設定値の大きさは直してあるので、ここで大きさは変わらない
+    if (settings.minWidth > 0 || settings.minHeight > 0)
+    {
+      Internal::applyMinimumSize(*state_);
+    }
+    if (settings.maxWidth > 0 || settings.maxHeight > 0)
+    {
+      Internal::applyMaximumSize(*state_);
+    }
+    if (settings.aspectRatio > 0.0)
+    {
+      Internal::applyAspectRatioSetting(*state_);
+    }
+
     if (settings.fullscreen != FullscreenMode::windowed)
     {
       Internal::applyFullscreen(*state_);
@@ -634,6 +1003,12 @@ namespace Teller
       Internal::warnNotPositive(warned, "setWidth", width.value());
       return Change(state_->ignoredTransition, 0.0);
     }
+    if (!Internal::isWithinLimits(px, state_->settings.minWidth, state_->settings.maxWidth))
+    {
+      static bool warned = false;
+      Internal::warnOutsideLimits(warned, "setWidth", px);
+      return Change(state_->ignoredTransition, 0.0);
+    }
     return Change(state_->widthTransition, px);
   }
 
@@ -646,7 +1021,140 @@ namespace Teller
       Internal::warnNotPositive(warned, "setHeight", height.value());
       return Change(state_->ignoredTransition, 0.0);
     }
+    if (!Internal::isWithinLimits(px, state_->settings.minHeight, state_->settings.maxHeight))
+    {
+      static bool warned = false;
+      Internal::warnOutsideLimits(warned, "setHeight", px);
+      return Change(state_->ignoredTransition, 0.0);
+    }
     return Change(state_->heightTransition, px);
+  }
+
+  int Window::getMinWidth() const
+  {
+    return state_->settings.minWidth;
+  }
+
+  int Window::getMinHeight() const
+  {
+    return state_->settings.minHeight;
+  }
+
+  int Window::getMaxWidth() const
+  {
+    return state_->settings.maxWidth;
+  }
+
+  int Window::getMaxHeight() const
+  {
+    return state_->settings.maxHeight;
+  }
+
+  // 警告は理由ごとに1回出す
+  Change Window::setMinWidth(Pixels width)
+  {
+    static bool unusableWarned = false;
+    static bool crossedWarned = false;
+    const std::optional<int> px = Internal::checkLimitPx(width, true, state_->settings.maxWidth, "setMinWidth", unusableWarned, crossedWarned);
+    if (!px)
+    {
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->minWidthTransition, *px);
+  }
+
+  Change Window::setMinHeight(Pixels height)
+  {
+    static bool unusableWarned = false;
+    static bool crossedWarned = false;
+    const std::optional<int> px = Internal::checkLimitPx(height, true, state_->settings.maxHeight, "setMinHeight", unusableWarned, crossedWarned);
+    if (!px)
+    {
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->minHeightTransition, *px);
+  }
+
+  Change Window::setMaxWidth(Pixels width)
+  {
+    static bool unusableWarned = false;
+    static bool crossedWarned = false;
+    const std::optional<int> px = Internal::checkLimitPx(width, false, state_->settings.minWidth, "setMaxWidth", unusableWarned, crossedWarned);
+    if (!px)
+    {
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->maxWidthTransition, *px);
+  }
+
+  Change Window::setMaxHeight(Pixels height)
+  {
+    static bool unusableWarned = false;
+    static bool crossedWarned = false;
+    const std::optional<int> px = Internal::checkLimitPx(height, false, state_->settings.minHeight, "setMaxHeight", unusableWarned, crossedWarned);
+    if (!px)
+    {
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->maxHeightTransition, *px);
+  }
+
+  // 変化の途中なら打ち切る
+  void Window::setMinWidth(NoLimit)
+  {
+    state_->minWidthTransition.setNow(0.0);
+  }
+
+  void Window::setMinHeight(NoLimit)
+  {
+    state_->minHeightTransition.setNow(0.0);
+  }
+
+  void Window::setMaxWidth(NoLimit)
+  {
+    state_->maxWidthTransition.setNow(0.0);
+  }
+
+  void Window::setMaxHeight(NoLimit)
+  {
+    state_->maxHeightTransition.setNow(0.0);
+  }
+
+  double Window::getAspectRatio() const
+  {
+    return state_->settings.aspectRatio;
+  }
+
+  Change Window::setAspectRatio(int width, int height)
+  {
+    if (width <= 0 || height <= 0)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: setAspectRatio() needs a width and height greater than 0, but %d:%d was given, so nothing is changed", width, height);
+      }
+#endif
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->aspectRatioTransition, static_cast<double>(width) / static_cast<double>(height));
+  }
+
+  void Window::setAspectRatio(NoLimit)
+  {
+    state_->aspectRatioTransition.setNow(0.0);
+  }
+
+  Color Window::getBackgroundColor() const
+  {
+    return state_->settings.backgroundColor;
+  }
+
+  Change Window::setBackgroundColor(Color color)
+  {
+    return Change(state_->backgroundColorTransition, static_cast<double>(Internal::ColorAccess::toRgb(color)));
   }
 
   int Window::getScreenWidth() const

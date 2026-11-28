@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Teller/Smooth/Change.hpp>
+#include <Teller/Units/Color.hpp>
+#include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Pixels.hpp>
 
 #include <memory>
@@ -81,10 +83,51 @@ namespace Teller
 
     // ウインドウの大きさだけを変え、ゲーム画面の大きさは変えない
     // ウインドウの中心は動かさない
-    // 0以下は警告を出して何もしない
+    // 縦横比を固定している間は、もう一方の辺も合わせて変える
+    // 0以下と、最小と最大の範囲外は警告を出して何もしない
     // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setWidth(Pixels width);
     virtual Change setHeight(Pixels height);
+
+    // 最初は制限がなく、制限がないときは0を返す
+    [[nodiscard]] virtual int getMinWidth() const;
+    [[nodiscard]] virtual int getMinHeight() const;
+    [[nodiscard]] virtual int getMaxWidth() const;
+    [[nodiscard]] virtual int getMaxHeight() const;
+
+    // 今の大きさが範囲外になるときは、中心を保って範囲に収める
+    // 0以下、NaN、無限大、intに収まらない値と、最小と最大の食い違いは警告を出して何もしない
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
+    virtual Change setMinWidth(Pixels width);
+    virtual Change setMinHeight(Pixels height);
+    virtual Change setMaxWidth(Pixels width);
+    virtual Change setMaxHeight(Pixels height);
+
+    // 制限を外す
+    virtual void setMinWidth(NoLimit);
+    virtual void setMinHeight(NoLimit);
+    virtual void setMaxWidth(NoLimit);
+    virtual void setMaxHeight(NoLimit);
+
+    // 幅÷高さを返す
+    // 最初は固定しておらず、固定していないときは0を返す
+    [[nodiscard]] virtual double getAspectRatio() const;
+
+    // 比が合わないときは、はみ出した辺を縮め、中心は動かさない
+    // 0以下は警告を出して何もしない
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
+    virtual Change setAspectRatio(int width, int height);
+
+    // 固定を外す
+    virtual void setAspectRatio(NoLimit);
+
+    // ゲーム画面の背景
+    // 最初はColor::black
+    [[nodiscard]] virtual Color getBackgroundColor() const;
+
+    // .smooth()では赤、緑、青をそれぞれ線形に変える
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
+    virtual Change setBackgroundColor(Color color);
 
     // scaleのときはゲーム画面の大きさを、expandのときはメインのディスプレイの大きさを返す
     [[nodiscard]] virtual int getScreenWidth() const;
