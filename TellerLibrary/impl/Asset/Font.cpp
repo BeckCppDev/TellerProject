@@ -4,7 +4,7 @@
 #include <Asset/FontData.hpp>
 #include <Graphics/DrawBus.hpp>
 #include <Loop/ClockInternal.hpp>
-#include <Teller/Random/Random.hpp>
+#include <Teller/Random/Randomizer.hpp>
 #include <Text/TextMarkup.hpp>
 #include <Units/TruncatedPixels.hpp>
 
@@ -507,6 +507,9 @@ namespace Teller::Internal
           return 0;
       }
     }
+
+    // 演出は描画の周期で動くので、利用者のRandomizerとは並びを分ける
+    Randomizer effectRandomizer;
   }
 }
 
@@ -682,8 +685,8 @@ namespace Teller
       const Internal::TextStyle& style = script.styles[index];
       if (style.shake > 0.0)
       {
-        shakeOffsets_[index * 2] = random<double>(-style.shake, style.shake);
-        shakeOffsets_[index * 2 + 1] = random<double>(-style.shake, style.shake);
+        shakeOffsets_[index * 2] = Internal::effectRandomizer.random(-style.shake, style.shake);
+        shakeOffsets_[index * 2 + 1] = Internal::effectRandomizer.random(-style.shake, style.shake);
       }
       layers = std::max(layers, style.afterimage.layers);
     }
@@ -692,7 +695,7 @@ namespace Teller
     afterimageOffsets_.assign(static_cast<std::size_t>(layers) * 2, 0.0);
     for (double& offset : afterimageOffsets_)
     {
-      offset = random<double>(-1.0, 1.0);
+      offset = Internal::effectRandomizer.random(-1.0, 1.0);
     }
   }
 
