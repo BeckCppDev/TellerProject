@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Teller/Input/ButtonState.hpp>
+#include <Teller/Input/Input.hpp>
 
 #include <vector>
 
@@ -21,11 +22,20 @@ namespace Teller::Internal
     bool heldByDevice = false;
     bool heldByProgram = false;
 
+    // Signal::normalで呼ばれたか
+    // falseのままcommit()を迎えると、heldByProgramをfalseにする
+    bool calledByProgram = false;
+
     bool clicked = false;
     bool released = false;
 
     // clickの回数が奇数ならtrue
     bool toggleFlipped = false;
+
+    // Signal::click、press、releaseで渡された値
+    bool clickSignaled = false;
+    bool pressSignaled = false;
+    bool releaseSignaled = false;
 
     [[nodiscard]] bool isHeld() const
     {
@@ -47,7 +57,7 @@ namespace Teller::Internal
     // セッターで押しているボタンは押したまま
     void releaseAllByDevice();
 
-    void setByProgram(int button, bool pressed);
+    void signalByProgram(int button, Signal signal);
 
     void commit();
 

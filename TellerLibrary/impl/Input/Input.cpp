@@ -82,16 +82,32 @@ namespace Teller::Internal
     }
   }
 
-  void InputState::setByProgram(int button, bool pressed)
+  void InputState::signalByProgram(int button, Signal signal)
   {
     ButtonRecord& record = records[static_cast<std::size_t>(button)];
-    if (pressed)
+    switch (signal)
     {
-      hold(record, record.heldByProgram);
-    }
-    else
-    {
-      unhold(record, record.heldByProgram);
+      case Signal::normal:
+      {
+        record.calledByProgram = true;
+        hold(record, record.heldByProgram);
+        break;
+      }
+      case Signal::click:
+      {
+        record.clickSignaled = true;
+        break;
+      }
+      case Signal::press:
+      {
+        record.pressSignaled = true;
+        break;
+      }
+      case Signal::release:
+      {
+        record.releaseSignaled = true;
+        break;
+      }
     }
   }
 
@@ -101,16 +117,24 @@ namespace Teller::Internal
     {
       ButtonRecord& record = records[index];
       ButtonState& state = states[index];
-      state.click = record.clicked;
-      state.press = record.isHeld();
-      state.release = record.released;
+      if (!record.calledByProgram)
+      {
+        unhold(record, record.heldByProgram);
+      }
+      state.click = record.clicked || record.clickSignaled;
+      state.press = record.isHeld() || record.pressSignaled;
+      state.release = record.released || record.releaseSignaled;
       if (record.toggleFlipped)
       {
         state.toggle = !state.toggle;
       }
+      record.calledByProgram = false;
       record.clicked = false;
       record.released = false;
       record.toggleFlipped = false;
+      record.clickSignaled = false;
+      record.pressSignaled = false;
+      record.releaseSignaled = false;
     }
   }
 
@@ -152,6 +176,7 @@ namespace Teller::Internal
 
   void commitInputs()
   {
+    commitLockKeys();
     for (InputState* input : inputs())
     {
       input->commit();

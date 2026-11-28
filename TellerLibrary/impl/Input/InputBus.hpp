@@ -8,6 +8,7 @@ namespace Teller
 }
 
 // OSのキー入力は全てreceiveKey()とreleaseWindowKeys()を通す
+// CapsLockのロックの状態はcommitLockKeys()だけがOSから読む
 // TASではここで記録した入力に差し替える
 // 入力はそのウインドウにつないだ全てのKeyboardに渡り、commitInputs()で確定する
 namespace Teller::Internal
@@ -23,4 +24,7 @@ namespace Teller::Internal
 
   // LoopCtrl::update()だけが呼ぶ
   void commitInputs();
+
+  // commitInputs()だけが呼ぶ
+  void commitLockKeys();
 }
