@@ -18,4 +18,7 @@ namespace Teller::Internal
   // LoopCtrlがないときは、エラーの窓を出してプログラムを止める
   // callerはエラーの文の先頭に入れる関数の名前
   void requireLoopCtrl(const char* caller);
+
+  // LoopCtrl::quit()と同じく終了を予約する
+  void requestQuit();
 }

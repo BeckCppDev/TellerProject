@@ -1,18 +1,14 @@
 #pragma once
 
 #include <Teller/Smooth/Change.hpp>
-#include <Teller/Units/Color.hpp>
 #include <Teller/Units/Pixels.hpp>
 
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 
 namespace Teller
 {
-  class Asset;
-
   enum class FullscreenMode
   {
     windowed,
@@ -30,53 +26,13 @@ namespace Teller
     expand,
   };
 
-  // 指定する項目は宣言の順番どおりに並べる
-  struct WindowConfig
+  // プレイヤーがバツを押したときの動き
+  // どちらでもウインドウは閉じる
+  enum class CloseBehavior
   {
-    std::string title = "Teller";
-
-    Pixels width = 640;
-    Pixels height = 480;
-
-    // 省略した軸は画面の中央に置く
-    std::optional<Pixels> x;
-    std::optional<Pixels> y;
-
-    // xとyより優先する
-    bool centered = false;
-
-    // 省略すると制限しない
-    std::optional<Pixels> minWidth;
-    std::optional<Pixels> minHeight;
-    std::optional<Pixels> maxWidth;
-    std::optional<Pixels> maxHeight;
-
-    // 幅÷高さ
-    // 0のときは固定しない
-    float aspectRatio = 0.0f;
-
-    bool resizable = false;
-
-    Resize resizeMode = Resize::scale;
-
-    // ゲーム画面の背景
-    // scaleの黒い帯には使わない
-    Color backgroundColor = Color::black;
-
-    // タイトルバーと枠を表示する
-    bool decorated = true;
-
-    FullscreenMode fullscreen = FullscreenMode::windowed;
-
-    // F4キーでの切り替えを許可する
-    bool allowFullscreenToggle = true;
-
-    bool alwaysOnTop = false;
-
-    // プレイヤーが閉じたときに、その場でプログラムを終了する
-    // main()の局所変数は破棄されない
-    // destroy()では終了しない
-    bool quitOnClose = true;
+    // LoopCtrl::quit()と同じく終了を予約する
+    quit,
+    keepRunning,
   };
 
   namespace Internal
@@ -84,53 +40,83 @@ namespace Teller
     struct WindowState;
   }
 
-  // create()を呼ぶまで画面に出ない
+  // open()を呼ぶまで画面に出ない
+  // セッターはopen()の前でも後でも呼べる
   class Window
   {
   public:
-    explicit Window(const WindowConfig& config = {});
+    // タイトルは決まった文になり、大きさは幅640、高さ480になる
+    explicit Window();
+
+    // 大きさは幅640、高さ480になる
+    explicit Window(std::string_view title);
+
+    // 幅と高さは、ゲーム画面とウインドウの両方の大きさになる
+    explicit Window(std::string_view title, Pixels width, Pixels height);
     virtual ~Window();
 
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    // 既に出ているときは何もしない
+    // 既に開いているときは何もしない
     // 失敗したときはisOpen()がfalseのままになる
     // LoopCtrlがないときは、エラーの窓を出してプログラムを止める
-    virtual void create();
+    virtual void open();
 
-    // 出ていないときは何もしない
-    // 閉じた後もcreate()で再び出せる
-    virtual void destroy();
+    // 開いていないときは何もしない
+    // 閉じた後もopen()で再び開ける
+    // setCloseBehavior()によらず、プログラムは終了しない
+    virtual void close();
 
     [[nodiscard]] virtual bool isOpen() const;
-
-    // create()の前に呼んでもよい
-    // 重ねて購読しても1回分として扱う
-    virtual void subscribe(const Asset& asset);
-
-    // 購読していないAssetの内容は無視する
-    virtual void unsubscribe(const Asset& asset);
 
     [[nodiscard]] virtual std::string getTitle() const;
     virtual void setTitle(std::string_view title);
 
-    // create()の前は設定値を、後は実際の値を返す
+    // open()の前は設定値を、後は実際の値を返す
     [[nodiscard]] virtual int getWidth() const;
     [[nodiscard]] virtual int getHeight() const;
 
-    // create()の前は.smooth()を付けても即座に反映する
+    // ウインドウの大きさだけを変え、ゲーム画面の大きさは変えない
+    // open()の前は.smooth()を付けても即座に反映する
     virtual Change setWidth(Pixels width);
     virtual Change setHeight(Pixels height);
 
-    // create()の前は設定値を、後は実際の値を返す
-    // create()の前で指定していない軸は0を返す
+    // open()の前は設定値を、後は実際の値を返す
+    // open()の前で指定していない軸は0を返す
     [[nodiscard]] virtual int getX() const;
     [[nodiscard]] virtual int getY() const;
 
-    // create()の前は.smooth()を付けても即座に反映する
+    // open()の前は.smooth()を付けても即座に反映する
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
+
+    // プレイヤーがウインドウの端を掴んで大きさを変えられるか
+    // 最初はfalse
+    [[nodiscard]] virtual bool isResizable() const;
+    virtual void setResizable(bool resizable);
+
+    // 最初はResize::scale
+    [[nodiscard]] virtual Resize getResizeMode() const;
+    virtual void setResizeMode(Resize mode);
+
+    // タイトルバーと枠を表示するか
+    // 最初はtrue
+    [[nodiscard]] virtual bool isBordered() const;
+    virtual void setBordered(bool bordered);
+
+    // 最初はFullscreenMode::windowed
+    [[nodiscard]] virtual FullscreenMode getFullscreen() const;
+    virtual void setFullscreen(FullscreenMode mode);
+
+    // 他のウインドウより常に手前に出すか
+    // 最初はfalse
+    [[nodiscard]] virtual bool isAlwaysOnTop() const;
+    virtual void setAlwaysOnTop(bool alwaysOnTop);
+
+    // 最初はCloseBehavior::quit
+    [[nodiscard]] virtual CloseBehavior getCloseBehavior() const;
+    virtual void setCloseBehavior(CloseBehavior behavior);
 
   private:
     std::unique_ptr<Internal::WindowState> state_;

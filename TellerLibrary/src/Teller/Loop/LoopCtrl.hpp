@@ -24,6 +24,9 @@ namespace Teller
   class LoopCtrl
   {
   public:
+    // 処理と描画の周期は30fpsになる
+    explicit LoopCtrl();
+
     // 描画の周期は処理の周期と同じになる
     explicit LoopCtrl(FramesPerSecond logic);
 
@@ -36,6 +39,7 @@ namespace Teller
     LoopCtrl& operator=(const LoopCtrl&) = delete;
 
     // quit()を呼ぶまでtrue
+    // CloseBehavior::quitのWindowのバツを押したときもfalseになる
     [[nodiscard]] virtual bool isRunning() const;
 
     // 終了を予約し、isRunning()をfalseにする
@@ -64,6 +68,5 @@ namespace Teller
   private:
     int logic_;
     int display_;
-    bool running_ = true;
   };
 }

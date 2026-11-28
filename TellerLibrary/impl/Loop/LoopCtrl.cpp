@@ -17,7 +17,7 @@ namespace Teller::Internal
 {
   namespace
   {
-    // LoopCtrlを作る前に部品が使う周期
+    // LoopCtrlを作る前に部品が使う周期と、引数なしで作ったLoopCtrlの周期
     constexpr int defaultFps = 30;
 
     // 別のcppのグローバル変数の初期化から使われるので、定数だけで初期化する
@@ -27,6 +27,9 @@ namespace Teller::Internal
       bool created = false;
 
       bool active = false;
+
+      // Windowのバツからも終了を予約するので、LoopCtrlの外に置く
+      bool running = true;
 
       int logicFps = defaultFps;
       std::uint64_t frames = 0;
@@ -100,10 +103,20 @@ namespace Teller::Internal
     }
     stopWithError(std::string(caller) + " needs a LoopCtrl, but there is none, so the program stops");
   }
+
+  void requestQuit()
+  {
+    clockState.running = false;
+  }
 }
 
 namespace Teller
 {
+  LoopCtrl::LoopCtrl()
+    : LoopCtrl(Internal::defaultFps)
+  {
+  }
+
   LoopCtrl::LoopCtrl(FramesPerSecond logic)
     : LoopCtrl(logic, logic)
   {
@@ -135,12 +148,12 @@ namespace Teller
 
   bool LoopCtrl::isRunning() const
   {
-    return running_;
+    return Internal::clockState.running;
   }
 
   void LoopCtrl::quit()
   {
-    running_ = false;
+    Internal::requestQuit();
   }
 
   void LoopCtrl::update()

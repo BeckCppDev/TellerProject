@@ -22,7 +22,7 @@ namespace Teller
 
   // 画像などのアセットをまとめて持つ
   // 指定したアセットはこのインスタンスの破棄とともに全て消える
-  // 描くにはWindow::subscribe()で、鳴らすにはAudio::subscribe()で購読する
+  // 鳴らすにはAudio::subscribe()で購読する
   class Asset
   {
   public:

@@ -25,9 +25,9 @@ namespace Teller
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;
 
-    // Window::create()の前に呼んでもよい
+    // Window::open()の前に呼んでもよい
     // 重ねて購読しても1回分として扱う
-    // Window::destroy()の後も購読は続く
+    // Window::close()の後も購読は続く
     virtual void subscribe(const Window& window);
 
     // そのウインドウで押されていたキーは次のupdate()で離したものとして扱う
@@ -78,7 +78,6 @@ namespace Teller
     [[nodiscard]] virtual ButtonState get8() const;
     [[nodiscard]] virtual ButtonState get9() const;
 
-    // F4はWindowの全画面の切り替えにも使われる
     [[nodiscard]] virtual ButtonState getF1() const;
     [[nodiscard]] virtual ButtonState getF2() const;
     [[nodiscard]] virtual ButtonState getF3() const;
