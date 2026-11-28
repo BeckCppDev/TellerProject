@@ -14,6 +14,7 @@ namespace Teller::Internal
 {
   // セッターで決めた値
   // open()の前に決めた値は、open()でまとめてウインドウに反映する
+  // 全画面の間に決めた位置と大きさは、ウインドウに戻したときに反映する
   struct WindowSettings
   {
     std::string title;

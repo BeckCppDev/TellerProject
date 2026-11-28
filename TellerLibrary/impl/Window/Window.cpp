@@ -325,15 +325,32 @@ namespace Teller::Internal
       return state.gameHeight;
     }
 
-    // open()の前は設定値を、後は実際の値を返す
+    // 開いていないときと全画面の間は、位置と大きさを設定値だけで持ち、OSのウインドウには反映しない
+    // 全画面の間にSDL_SetWindowPosition()を呼ぶと、SDL3はその位置を全画面から戻すときの位置にする
+    bool holdsSettings(const WindowState& state)
+    {
+      return state.handle == nullptr || state.settings.fullscreen != FullscreenMode::windowed;
+    }
+
+    // 開いていないときと全画面の間は設定値を、それ以外は実際の値を返す
     int currentWidth(const WindowState& state)
     {
-      return state.handle == nullptr ? state.settings.width : readWidth(state);
+      return holdsSettings(state) ? state.settings.width : readWidth(state);
     }
 
     int currentHeight(const WindowState& state)
     {
-      return state.handle == nullptr ? state.settings.height : readHeight(state);
+      return holdsSettings(state) ? state.settings.height : readHeight(state);
+    }
+
+    int currentX(const WindowState& state)
+    {
+      return holdsSettings(state) ? state.settings.x : readX(state);
+    }
+
+    int currentY(const WindowState& state)
+    {
+      return holdsSettings(state) ? state.settings.y : readY(state);
     }
 
     // 以下の4つと縦横比は.smooth()の始点として読む
@@ -421,6 +438,28 @@ namespace Teller::Internal
       }
     }
 
+    // 全画面にする直前に呼ぶ
+    // プレイヤーが変えた位置と大きさも戻せるよう、今の値を設定値に写す
+    void rememberWindowedRect(WindowState& state)
+    {
+      WindowSettings& settings = state.settings;
+      settings.width = readWidth(state);
+      settings.height = readHeight(state);
+      settings.x = readX(state);
+      settings.y = readY(state);
+    }
+
+    // 全画面を解いた直後に呼ぶ
+    void restoreWindowedRect(WindowState& state)
+    {
+      const WindowSettings& settings = state.settings;
+      SDL_SetWindowSize(state.handle, settings.width, settings.height);
+      // OSやSDL3が大きさを直すことがあるので読み直す
+      const OsWindowState after = readOsWindowState(state.handle);
+      const DesktopOrigin origin = readDesktopOrigin();
+      SDL_SetWindowPosition(state.handle, toSdlX(settings.x, after.width, origin), toSdlY(settings.y, after.height, origin));
+    }
+
     void applyResizeMode(WindowState& state)
     {
       if (state.renderer == nullptr)
@@ -501,7 +540,7 @@ namespace Teller::Internal
       {
         settings.height = heightForWidth(settings.aspectRatio, px);
       }
-      if (state.handle == nullptr)
+      if (holdsSettings(state))
       {
         return;
       }
@@ -522,7 +561,7 @@ namespace Teller::Internal
       {
         settings.width = widthForHeight(settings.aspectRatio, px);
       }
-      if (state.handle == nullptr)
+      if (holdsSettings(state))
       {
         return;
       }
@@ -533,17 +572,28 @@ namespace Teller::Internal
       });
     }
 
-    // SDL3はこれらの関数の中で今の大きさを制限に収め直す
-    // 開いていないときは設定値の大きさを同じように直す
+    // SDL3はsetOnOsの中で今の大きさを制限に収め直す
+    // 開いていないときと全画面の間は、設定値の大きさを同じように直す
+    template <typename F>
+    void applySizeLimit(WindowState& state, F&& setOnOs)
+    {
+      if (holdsSettings(state))
+      {
+        constrainSettingsSize(state.settings);
+        if (state.handle != nullptr)
+        {
+          // 全画面の間はSDL3が大きさを変えないので、制限だけを伝える
+          setOnOs();
+        }
+        return;
+      }
+      resizeKeepingCenter(state, setOnOs);
+    }
+
     void applyMinimumSize(WindowState& state)
     {
       WindowSettings& settings = state.settings;
-      if (state.handle == nullptr)
-      {
-        constrainSettingsSize(settings);
-        return;
-      }
-      resizeKeepingCenter(state, [&]
+      applySizeLimit(state, [&]
       {
         if (!SDL_SetWindowMinimumSize(state.handle, settings.minWidth, settings.minHeight))
         {
@@ -555,12 +605,7 @@ namespace Teller::Internal
     void applyMaximumSize(WindowState& state)
     {
       WindowSettings& settings = state.settings;
-      if (state.handle == nullptr)
-      {
-        constrainSettingsSize(settings);
-        return;
-      }
-      resizeKeepingCenter(state, [&]
+      applySizeLimit(state, [&]
       {
         if (!SDL_SetWindowMaximumSize(state.handle, settings.maxWidth, settings.maxHeight))
         {
@@ -572,12 +617,7 @@ namespace Teller::Internal
     void applyAspectRatioSetting(WindowState& state)
     {
       WindowSettings& settings = state.settings;
-      if (state.handle == nullptr)
-      {
-        constrainSettingsSize(settings);
-        return;
-      }
-      resizeKeepingCenter(state, [&]
+      applySizeLimit(state, [&]
       {
         // 最小と最大に同じ値を渡すと、その比に固定する
         const float aspect = static_cast<float>(settings.aspectRatio);
@@ -622,7 +662,7 @@ namespace Teller::Internal
     void applyX(WindowState& state, int px)
     {
       state.settings.x = px;
-      if (state.handle == nullptr)
+      if (holdsSettings(state))
       {
         return;
       }
@@ -633,7 +673,7 @@ namespace Teller::Internal
     void applyY(WindowState& state, int px)
     {
       state.settings.y = px;
-      if (state.handle == nullptr)
+      if (holdsSettings(state))
       {
         return;
       }
@@ -727,10 +767,10 @@ namespace Teller::Internal
   }
 
   WindowState::WindowState()
-    : widthTransition(makeHandlers(*this, readWidth, applyWidth))
-    , heightTransition(makeHandlers(*this, readHeight, applyHeight))
-    , xTransition(makeHandlers(*this, readX, applyX))
-    , yTransition(makeHandlers(*this, readY, applyY))
+    : widthTransition(makeHandlers(*this, currentWidth, applyWidth))
+    , heightTransition(makeHandlers(*this, currentHeight, applyHeight))
+    , xTransition(makeHandlers(*this, currentX, applyX))
+    , yTransition(makeHandlers(*this, currentY, applyY))
     , screenWidthTransition(makeHandlers(*this, readScreenWidth, applyScreenWidth))
     , screenHeightTransition(makeHandlers(*this, readScreenHeight, applyScreenHeight))
     , minWidthTransition(makeHandlers(*this, readMinWidth, applyMinWidth))
@@ -1022,20 +1062,12 @@ namespace Teller
 
   int Window::getWidth() const
   {
-    if (state_->handle == nullptr)
-    {
-      return state_->settings.width;
-    }
-    return Internal::readWidth(*state_);
+    return Internal::currentWidth(*state_);
   }
 
   int Window::getHeight() const
   {
-    if (state_->handle == nullptr)
-    {
-      return state_->settings.height;
-    }
-    return Internal::readHeight(*state_);
+    return Internal::currentHeight(*state_);
   }
 
   Change Window::setWidth(Pixels width)
@@ -1290,20 +1322,12 @@ namespace Teller
 
   int Window::getX() const
   {
-    if (state_->handle == nullptr)
-    {
-      return state_->settings.x;
-    }
-    return Internal::readX(*state_);
+    return Internal::currentX(*state_);
   }
 
   int Window::getY() const
   {
-    if (state_->handle == nullptr)
-    {
-      return state_->settings.y;
-    }
-    return Internal::readY(*state_);
+    return Internal::currentY(*state_);
   }
 
   Change Window::setX(Pixels x)
@@ -1376,10 +1400,25 @@ namespace Teller
 
   void Window::setFullscreen(FullscreenMode mode)
   {
-    state_->settings.fullscreen = mode;
-    if (state_->handle != nullptr)
+    Internal::WindowState& state = *state_;
+    if (state.handle == nullptr)
     {
-      Internal::applyFullscreen(*state_);
+      state.settings.fullscreen = mode;
+      return;
+    }
+
+    // 全画面の間に呼び直したときに画面いっぱいの形を写さないよう、切り替わるときだけ写す
+    const bool wasFullscreen = state.settings.fullscreen != FullscreenMode::windowed;
+    const bool toFullscreen = mode != FullscreenMode::windowed;
+    if (!wasFullscreen && toFullscreen)
+    {
+      Internal::rememberWindowedRect(state);
+    }
+    state.settings.fullscreen = mode;
+    Internal::applyFullscreen(state);
+    if (wasFullscreen && !toFullscreen)
+    {
+      Internal::restoreWindowedRect(state);
     }
   }
 

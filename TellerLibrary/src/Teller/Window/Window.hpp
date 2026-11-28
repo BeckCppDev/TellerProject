@@ -77,7 +77,7 @@ namespace Teller
     virtual void setTitle(std::string_view title);
 
     // タイトルバーと枠を除いた、ゲーム画面が映る部分の大きさ
-    // open()の前は設定値を、後は実際の値を返す
+    // open()の前と全画面の間は設定値を、それ以外は実際の値を返す
     [[nodiscard]] virtual int getWidth() const;
     [[nodiscard]] virtual int getHeight() const;
 
@@ -141,7 +141,7 @@ namespace Teller
 
     // ウインドウの中心の位置
     // メインのディスプレイの中央が0で、xは右、yは上が正
-    // open()の前は設定値を、後は実際の値を返す
+    // open()の前と全画面の間は設定値を、それ以外は実際の値を返す
     [[nodiscard]] virtual int getX() const;
     [[nodiscard]] virtual int getY() const;
 
@@ -165,6 +165,8 @@ namespace Teller
     virtual void setBordered(bool bordered);
 
     // 最初はFullscreenMode::windowed
+    // ウインドウに戻すと、全画面にする前のウインドウの中心の位置と大きさに戻る
+    // 全画面の間の位置と大きさのセッターは、戻したときの中心の位置と大きさを変える
     [[nodiscard]] virtual FullscreenMode getFullscreen() const;
     virtual void setFullscreen(FullscreenMode mode);
 
