@@ -118,6 +118,7 @@ namespace Teller::Internal
     hasTarget_ = true;
     running_ = true;
     from_ = handlers_.read();
+    lastRead_ = from_;
     to_ = target;
     easing_ = easing;
     totalTicks_ = ticks;
@@ -137,6 +138,15 @@ namespace Teller::Internal
       return;
     }
 
+    // プレイヤーがウインドウを動かしたときなど、外から値が変わったら今の値から残りの周期で向かい直す
+    const double now = handlers_.read();
+    if (now != lastRead_)
+    {
+      from_ = now;
+      totalTicks_ -= elapsedTicks_;
+      elapsedTicks_ = 0;
+    }
+
     ++elapsedTicks_;
     if (elapsedTicks_ >= totalTicks_)
     {
@@ -148,6 +158,8 @@ namespace Teller::Internal
 
     const double t = static_cast<double>(elapsedTicks_) / static_cast<double>(totalTicks_);
     handlers_.apply(from_ + (to_ - from_) * ease(easing_, t));
+    // OSが値を直すことがあるので、反映した値ではなく読み直した値を覚える
+    lastRead_ = handlers_.read();
   }
 
   void advanceTransitions()

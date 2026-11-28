@@ -8,7 +8,6 @@
 
 #include <SDL3/SDL.h>
 
-#include <optional>
 #include <string>
 
 namespace Teller::Internal
@@ -21,9 +20,9 @@ namespace Teller::Internal
     int width = 0;
     int height = 0;
 
-    // 省略した軸は画面の中央に置く
-    std::optional<int> x;
-    std::optional<int> y;
+    // Tellerの座標でのウインドウの中心
+    int x = 0;
+    int y = 0;
 
     bool resizable = false;
     Resize resizeMode = Resize::scale;
@@ -55,8 +54,7 @@ namespace Teller::Internal
     // キーをInputへ渡すときの送り元
     const Window* owner = nullptr;
 
-    // コンストラクタで渡した大きさで固定する
-    // setWidth()などはウインドウの大きさだけを変える
+    // expandの間も値を保ち、scaleに戻したときに使う
     int gameWidth = 0;
     int gameHeight = 0;
 
@@ -66,6 +64,11 @@ namespace Teller::Internal
     Transition heightTransition;
     Transition xTransition;
     Transition yTransition;
+    Transition screenWidthTransition;
+    Transition screenHeightTransition;
+
+    // 受け付けない値を渡されたセッターが返す、何も変えない変化
+    Transition ignoredTransition;
   };
 
   // LoopCtrl::update()だけが呼ぶ

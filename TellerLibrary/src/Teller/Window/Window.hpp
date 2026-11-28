@@ -52,6 +52,7 @@ namespace Teller
     explicit Window(std::string_view title);
 
     // 幅と高さは、ゲーム画面とウインドウの両方の大きさになる
+    // どちらかが0以下のときは、警告を出して幅640、高さ480にする
     explicit Window(std::string_view title, Pixels width, Pixels height);
     virtual ~Window();
 
@@ -73,21 +74,35 @@ namespace Teller
     [[nodiscard]] virtual std::string getTitle() const;
     virtual void setTitle(std::string_view title);
 
+    // タイトルバーと枠を除いた、ゲーム画面が映る部分の大きさ
     // open()の前は設定値を、後は実際の値を返す
     [[nodiscard]] virtual int getWidth() const;
     [[nodiscard]] virtual int getHeight() const;
 
     // ウインドウの大きさだけを変え、ゲーム画面の大きさは変えない
-    // open()の前は.smooth()を付けても即座に反映する
+    // ウインドウの中心は動かさない
+    // 0以下は警告を出して何もしない
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setWidth(Pixels width);
     virtual Change setHeight(Pixels height);
 
+    // scaleのときはゲーム画面の大きさを、expandのときはメインのディスプレイの大きさを返す
+    [[nodiscard]] virtual int getScreenWidth() const;
+    [[nodiscard]] virtual int getScreenHeight() const;
+
+    // ゲーム画面の大きさだけを変え、ウインドウの大きさは変えない
+    // expandのときと0以下は、警告を出して何もしない
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
+    virtual Change setScreenWidth(Pixels width);
+    virtual Change setScreenHeight(Pixels height);
+
+    // ウインドウの中心の位置
+    // メインのディスプレイの中央が0で、xは右、yは上が正
     // open()の前は設定値を、後は実際の値を返す
-    // open()の前で指定していない軸は0を返す
     [[nodiscard]] virtual int getX() const;
     [[nodiscard]] virtual int getY() const;
 
-    // open()の前は.smooth()を付けても即座に反映する
+    // open()の前は.smooth()を付けても即座に反映し、警告を出す
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
 

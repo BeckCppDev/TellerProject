@@ -53,6 +53,9 @@ namespace Teller::Internal
     Easing easing_ = Easing::linear;
     std::int64_t totalTicks_ = 0;
     std::int64_t elapsedTicks_ = 0;
+
+    // 前の周期の反映後に読んだ値で、外から変えられたかを調べるのに使う
+    double lastRead_ = 0.0;
   };
 
   // 変化している全ての値を1周期分進める

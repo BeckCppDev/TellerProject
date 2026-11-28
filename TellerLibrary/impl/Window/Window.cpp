@@ -24,6 +24,48 @@ namespace Teller::Internal
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s failed: %s", what, SDL_GetError());
     }
 
+    // warnedは呼び出し元の関数ごとに持たせる
+    void warnNotPositive([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] double value)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() needs a size greater than 0, but %g was given, so nothing is changed", function, value);
+#endif
+    }
+
+    void warnIgnoredInExpand([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: %s() does nothing while the resize mode is expand", function);
+#endif
+    }
+
+    // SDL3の中で参照カウントされるので、Windowごとに呼んでよい
+    bool ensureVideo(WindowState& state)
+    {
+      if (state.videoInitialized)
+      {
+        return true;
+      }
+      if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+      {
+        logError("SDL_InitSubSystem");
+        return false;
+      }
+      state.videoInitialized = true;
+      return true;
+    }
+
+    // SDL3の座標のままの値
     struct OsWindowState
     {
       int x = 0;
@@ -32,7 +74,7 @@ namespace Teller::Internal
       int height = 0;
     };
 
-    // OSから来る値は全てここを通す
+    // OSから来る値は全てこの2つを通す
     // TASの再生時に記録した値へ差し替える箇所
     OsWindowState readOsWindowState(SDL_Window* handle)
     {
@@ -40,6 +82,85 @@ namespace Teller::Internal
       SDL_GetWindowPosition(handle, &result.x, &result.y);
       SDL_GetWindowSize(handle, &result.width, &result.height);
       return result;
+    }
+
+    // 映像の機能を準備してから呼ぶ
+    SDL_Rect readMainDisplayBounds()
+    {
+      SDL_Rect bounds{};
+      if (!SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &bounds))
+      {
+        logError("SDL_GetDisplayBounds");
+      }
+      return bounds;
+    }
+
+    // SDL3の座標はデスクトップの左上が0で、yは下が正、ウインドウの左上を指す
+    // 往復しても値がずれないよう、半分の長さは同じ切り捨ての式で求める
+    struct DesktopOrigin
+    {
+      // メインのディスプレイの中央の、SDL3の座標
+      int x = 0;
+      int y = 0;
+    };
+
+    DesktopOrigin readDesktopOrigin()
+    {
+      const SDL_Rect bounds = readMainDisplayBounds();
+      return { bounds.x + bounds.w / 2, bounds.y + bounds.h / 2 };
+    }
+
+    int toTellerX(int sdlX, int width, const DesktopOrigin& origin)
+    {
+      return sdlX + width / 2 - origin.x;
+    }
+
+    int toTellerY(int sdlY, int height, const DesktopOrigin& origin)
+    {
+      return origin.y - (sdlY + height / 2);
+    }
+
+    int toSdlX(int tellerX, int width, const DesktopOrigin& origin)
+    {
+      return origin.x + tellerX - width / 2;
+    }
+
+    int toSdlY(int tellerY, int height, const DesktopOrigin& origin)
+    {
+      return origin.y - tellerY - height / 2;
+    }
+
+    // 開いているときだけ呼ぶ
+    int readWidth(const WindowState& state)
+    {
+      return readOsWindowState(state.handle).width;
+    }
+
+    int readHeight(const WindowState& state)
+    {
+      return readOsWindowState(state.handle).height;
+    }
+
+    int readX(const WindowState& state)
+    {
+      const OsWindowState now = readOsWindowState(state.handle);
+      return toTellerX(now.x, now.width, readDesktopOrigin());
+    }
+
+    int readY(const WindowState& state)
+    {
+      const OsWindowState now = readOsWindowState(state.handle);
+      return toTellerY(now.y, now.height, readDesktopOrigin());
+    }
+
+    int readScreenWidth(const WindowState& state)
+    {
+      return state.gameWidth;
+    }
+
+    int readScreenHeight(const WindowState& state)
+    {
+      return state.gameHeight;
     }
 
     void applyFullscreen(WindowState& state)
@@ -97,6 +218,8 @@ namespace Teller::Internal
       state.heightTransition.cancel();
       state.xTransition.cancel();
       state.yTransition.cancel();
+      state.screenWidthTransition.cancel();
+      state.screenHeightTransition.cancel();
 
       removeDrawListener(state);
 
@@ -113,49 +236,97 @@ namespace Teller::Internal
       state.handle = nullptr;
     }
 
+    // SDL3は大きさを変えても左上を保つので、位置を決め直して中心を保つ
     void applyWidth(WindowState& state, int px)
     {
       state.settings.width = px;
-      if (state.handle != nullptr)
+      if (state.handle == nullptr)
       {
-        // もう一方の軸はユーザーが変えている可能性があるので実際の値を使う
-        SDL_SetWindowSize(state.handle, px, readOsWindowState(state.handle).height);
+        return;
       }
+      const DesktopOrigin origin = readDesktopOrigin();
+      const OsWindowState before = readOsWindowState(state.handle);
+      const int centerX = toTellerX(before.x, before.width, origin);
+      // もう一方の軸はプレイヤーが変えている可能性があるので実際の値を使う
+      SDL_SetWindowSize(state.handle, px, before.height);
+      // OSが大きさを直すことがあるので読み直す
+      const OsWindowState after = readOsWindowState(state.handle);
+      SDL_SetWindowPosition(state.handle, toSdlX(centerX, after.width, origin), after.y);
     }
 
     void applyHeight(WindowState& state, int px)
     {
       state.settings.height = px;
-      if (state.handle != nullptr)
+      if (state.handle == nullptr)
       {
-        SDL_SetWindowSize(state.handle, readOsWindowState(state.handle).width, px);
+        return;
       }
+      const DesktopOrigin origin = readDesktopOrigin();
+      const OsWindowState before = readOsWindowState(state.handle);
+      const int centerY = toTellerY(before.y, before.height, origin);
+      SDL_SetWindowSize(state.handle, before.width, px);
+      const OsWindowState after = readOsWindowState(state.handle);
+      SDL_SetWindowPosition(state.handle, after.x, toSdlY(centerY, after.height, origin));
     }
 
     void applyX(WindowState& state, int px)
     {
       state.settings.x = px;
-      if (state.handle != nullptr)
+      if (state.handle == nullptr)
       {
-        SDL_SetWindowPosition(state.handle, px, readOsWindowState(state.handle).y);
+        return;
       }
+      const OsWindowState now = readOsWindowState(state.handle);
+      SDL_SetWindowPosition(state.handle, toSdlX(px, now.width, readDesktopOrigin()), now.y);
     }
 
     void applyY(WindowState& state, int px)
     {
       state.settings.y = px;
-      if (state.handle != nullptr)
+      if (state.handle == nullptr)
       {
-        SDL_SetWindowPosition(state.handle, readOsWindowState(state.handle).x, px);
+        return;
       }
+      const OsWindowState now = readOsWindowState(state.handle);
+      SDL_SetWindowPosition(state.handle, now.x, toSdlY(px, now.height, readDesktopOrigin()));
     }
 
-    Transition::Handlers makeHandlers(WindowState& state, int OsWindowState::*axis, void (*apply)(WindowState&, int))
+    void applyScreenWidth(WindowState& state, int px)
+    {
+      state.gameWidth = px;
+      applyResizeMode(state);
+    }
+
+    void applyScreenHeight(WindowState& state, int px)
+    {
+      state.gameHeight = px;
+      applyResizeMode(state);
+    }
+
+    // 警告は全てのセッターで合わせて1回だけ出す
+    bool canSmooth(const WindowState& state)
+    {
+      if (state.handle != nullptr)
+      {
+        return true;
+      }
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: smooth() before open() is applied at once");
+      }
+#endif
+      return false;
+    }
+
+    Transition::Handlers makeHandlers(WindowState& state, int (*read)(const WindowState&), void (*apply)(WindowState&, int))
     {
       return {
-        .read = [&state, axis]
+        .read = [&state, read]
         {
-          return static_cast<double>(readOsWindowState(state.handle).*axis);
+          return static_cast<double>(read(state));
         },
         .apply = [&state, apply](double value)
         {
@@ -163,7 +334,7 @@ namespace Teller::Internal
         },
         .canSmooth = [&state]
         {
-          return state.handle != nullptr;
+          return canSmooth(state);
         },
       };
     }
@@ -180,10 +351,25 @@ namespace Teller::Internal
   }
 
   WindowState::WindowState()
-    : widthTransition(makeHandlers(*this, &OsWindowState::width, applyWidth))
-    , heightTransition(makeHandlers(*this, &OsWindowState::height, applyHeight))
-    , xTransition(makeHandlers(*this, &OsWindowState::x, applyX))
-    , yTransition(makeHandlers(*this, &OsWindowState::y, applyY))
+    : widthTransition(makeHandlers(*this, readWidth, applyWidth))
+    , heightTransition(makeHandlers(*this, readHeight, applyHeight))
+    , xTransition(makeHandlers(*this, readX, applyX))
+    , yTransition(makeHandlers(*this, readY, applyY))
+    , screenWidthTransition(makeHandlers(*this, readScreenWidth, applyScreenWidth))
+    , screenHeightTransition(makeHandlers(*this, readScreenHeight, applyScreenHeight))
+    , ignoredTransition({
+        .read = []
+        {
+          return 0.0;
+        },
+        .apply = [](double)
+        {
+        },
+        .canSmooth = []
+        {
+          return false;
+        },
+      })
   {
   }
 
@@ -293,16 +479,32 @@ namespace Teller
   {
   }
 
-  // グローバル変数の初期化から呼ばれるので、SDL3には触れない
+  // グローバル変数の初期化から呼ばれるので、SDL3は準備なしで使えるログの他には触れない
   Window::Window(std::string_view title, Pixels width, Pixels height)
     : state_(std::make_unique<Internal::WindowState>())
   {
+    int widthPx = Internal::truncatedPx(width);
+    int heightPx = Internal::truncatedPx(height);
+    if (widthPx <= 0 || heightPx <= 0)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: the width and height must be greater than 0, but %g x %g was given, so %d x %d is used", width.value(), height.value(), Internal::defaultWidth, Internal::defaultHeight);
+      }
+#endif
+      widthPx = Internal::defaultWidth;
+      heightPx = Internal::defaultHeight;
+    }
+
     Internal::WindowSettings& settings = state_->settings;
     settings.title = title;
-    settings.width = Internal::truncatedPx(width);
-    settings.height = Internal::truncatedPx(height);
-    state_->gameWidth = settings.width;
-    state_->gameHeight = settings.height;
+    settings.width = widthPx;
+    settings.height = heightPx;
+    state_->gameWidth = widthPx;
+    state_->gameHeight = heightPx;
     state_->owner = this;
   }
 
@@ -331,33 +533,20 @@ namespace Teller
 
     const Internal::WindowSettings& settings = state_->settings;
 
-    // SDL3の中で参照カウントされるので、Windowごとに呼んでよい
-    if (!state_->videoInitialized)
+    if (!Internal::ensureVideo(*state_))
     {
-      if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
-      {
-        Internal::logError("SDL_InitSubSystem");
-        return;
-      }
-      state_->videoInitialized = true;
+      return;
     }
 
-    const auto position = [](const std::optional<int>& value) -> Sint64
-    {
-      if (!value)
-      {
-        return SDL_WINDOWPOS_CENTERED;
-      }
-      return *value;
-    };
+    const Internal::DesktopOrigin origin = Internal::readDesktopOrigin();
 
     // 設定途中の姿を見せないよう、隠した状態で作って最後に表示する
     const SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, settings.title.c_str());
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, settings.width);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, settings.height);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, position(settings.x));
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, position(settings.y));
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, Internal::toSdlX(settings.x, settings.width, origin));
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, Internal::toSdlY(settings.y, settings.height, origin));
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, settings.resizable);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, !settings.bordered);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_ALWAYS_ON_TOP_BOOLEAN, settings.alwaysOnTop);
@@ -424,7 +613,7 @@ namespace Teller
     {
       return state_->settings.width;
     }
-    return Internal::readOsWindowState(state_->handle).width;
+    return Internal::readWidth(*state_);
   }
 
   int Window::getHeight() const
@@ -433,35 +622,112 @@ namespace Teller
     {
       return state_->settings.height;
     }
-    return Internal::readOsWindowState(state_->handle).height;
+    return Internal::readHeight(*state_);
   }
 
   Change Window::setWidth(Pixels width)
   {
-    return Change(state_->widthTransition, Internal::truncatedPx(width));
+    const int px = Internal::truncatedPx(width);
+    if (px <= 0)
+    {
+      static bool warned = false;
+      Internal::warnNotPositive(warned, "setWidth", width.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->widthTransition, px);
   }
 
   Change Window::setHeight(Pixels height)
   {
-    return Change(state_->heightTransition, Internal::truncatedPx(height));
+    const int px = Internal::truncatedPx(height);
+    if (px <= 0)
+    {
+      static bool warned = false;
+      Internal::warnNotPositive(warned, "setHeight", height.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->heightTransition, px);
+  }
+
+  int Window::getScreenWidth() const
+  {
+    if (state_->settings.resizeMode == Resize::scale)
+    {
+      return state_->gameWidth;
+    }
+    // 開く前でもディスプレイの大きさを読めるようにする
+    if (!Internal::ensureVideo(*state_))
+    {
+      return 0;
+    }
+    return Internal::readMainDisplayBounds().w;
+  }
+
+  int Window::getScreenHeight() const
+  {
+    if (state_->settings.resizeMode == Resize::scale)
+    {
+      return state_->gameHeight;
+    }
+    if (!Internal::ensureVideo(*state_))
+    {
+      return 0;
+    }
+    return Internal::readMainDisplayBounds().h;
+  }
+
+  Change Window::setScreenWidth(Pixels width)
+  {
+    if (state_->settings.resizeMode == Resize::expand)
+    {
+      static bool warned = false;
+      Internal::warnIgnoredInExpand(warned, "setScreenWidth");
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    const int px = Internal::truncatedPx(width);
+    if (px <= 0)
+    {
+      static bool warned = false;
+      Internal::warnNotPositive(warned, "setScreenWidth", width.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->screenWidthTransition, px);
+  }
+
+  Change Window::setScreenHeight(Pixels height)
+  {
+    if (state_->settings.resizeMode == Resize::expand)
+    {
+      static bool warned = false;
+      Internal::warnIgnoredInExpand(warned, "setScreenHeight");
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    const int px = Internal::truncatedPx(height);
+    if (px <= 0)
+    {
+      static bool warned = false;
+      Internal::warnNotPositive(warned, "setScreenHeight", height.value());
+      return Change(state_->ignoredTransition, 0.0);
+    }
+    return Change(state_->screenHeightTransition, px);
   }
 
   int Window::getX() const
   {
     if (state_->handle == nullptr)
     {
-      return state_->settings.x.value_or(0);
+      return state_->settings.x;
     }
-    return Internal::readOsWindowState(state_->handle).x;
+    return Internal::readX(*state_);
   }
 
   int Window::getY() const
   {
     if (state_->handle == nullptr)
     {
-      return state_->settings.y.value_or(0);
+      return state_->settings.y;
     }
-    return Internal::readOsWindowState(state_->handle).y;
+    return Internal::readY(*state_);
   }
 
   Change Window::setX(Pixels x)
