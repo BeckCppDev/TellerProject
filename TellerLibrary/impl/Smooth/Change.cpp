@@ -1,5 +1,6 @@
 #include <Teller/Smooth/Change.hpp>
 
+#include <Loop/ClockInternal.hpp>
 #include <Smooth/Transition.hpp>
 
 #include <SDL3/SDL.h>
@@ -36,6 +37,20 @@ namespace Teller
       {
         warned = true;
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: smooth() needs a time of 0 or more, but %g was given, so nothing is changed", time.value());
+      }
+#endif
+      return;
+    }
+
+    // LoopCtrlがないと変化が進まない
+    if (!Internal::isClockActive())
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: smooth() needs a LoopCtrl, but there is none, so nothing is changed");
       }
 #endif
       return;

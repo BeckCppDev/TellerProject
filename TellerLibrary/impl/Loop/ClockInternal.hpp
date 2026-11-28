@@ -1,18 +1,21 @@
 #pragma once
 
-// timer()の時計を進める側の入口
+// LoopCtrlの時計と有無を読む入口
 
 #include <cstdint>
 
 namespace Teller::Internal
 {
-  void setClockFps(int fps);
+  // LoopCtrlを作る前は30を返す
   [[nodiscard]] int clockFps();
 
-  // LoopControllerが時計を進めている間はtrueにする
-  void setClockActive(bool active);
+  // LoopCtrlがあるときはtrue
   [[nodiscard]] bool isClockActive();
 
-  void advanceClock();
+  // LoopCtrl::update()を呼んだ回数
   [[nodiscard]] std::uint64_t clockFrames();
+
+  // LoopCtrlがないときは、エラーの窓を出してプログラムを止める
+  // callerはエラーの文の先頭に入れる関数の名前
+  void requireLoopCtrl(const char* caller);
 }

@@ -94,7 +94,7 @@ namespace Teller::Internal
 
   void Transition::smooth(double target, Seconds time, Easing easing)
   {
-    const std::int64_t ticks = isClockActive() ? toTicks(time) : 0;
+    const std::int64_t ticks = toTicks(time);
     if (ticks <= 0 || !handlers_.canSmooth())
     {
       setNow(target);

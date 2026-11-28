@@ -76,7 +76,7 @@ namespace Teller::Internal
   void commitDraw(const void* source);
 
   // 確定した内容を受け取り手に渡し、確定しなかった指示とともに捨てる
-  // LoopController::update()と、それが呼ばれていない間のisOpen()と同梱のmain()が呼ぶ
+  // LoopCtrl::update()が呼ぶ
   void deliverDraw();
 
   // 購読忘れの警告にだけ使う

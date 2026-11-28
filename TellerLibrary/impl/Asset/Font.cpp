@@ -427,7 +427,7 @@ namespace Teller::Internal
 
     constexpr std::uint64_t rainbowSeconds = 2;
 
-    // timer()のフレーム数から0xRRGGBBで返す
+    // LoopCtrl::getFrames()から0xRRGGBBで返す
     // TASで再現できるよう整数だけで計算する
     std::uint32_t rainbowColor()
     {
@@ -607,7 +607,7 @@ namespace Teller
       return 0;
     }
 
-    // LoopControllerがないと周期を数えられないので一度に全部出す
+    // LoopCtrlがないと周期を数えられないので一度に全部出す
     if (!Internal::isClockActive())
     {
       skipped_ = true;

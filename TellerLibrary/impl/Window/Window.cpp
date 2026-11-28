@@ -1,13 +1,12 @@
 #include <Window/WindowInternal.hpp>
-#include <Audio/AudioBus.hpp>
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Teller/Asset/Asset.hpp>
-#include <Teller/Loop/Quit.hpp>
 #include <Units/TruncatedPixels.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace Teller::Internal
 {
@@ -15,8 +14,6 @@ namespace Teller::Internal
   {
     // SDL_WindowからWindowStateを引くためのプロパティ名
     constexpr const char* statePropertyName = "Teller.WindowState";
-
-    bool eventsHandledByLoop = false;
 
     // 配布後の原因調査のためReleaseでも出す
     void logError(const char* what)
@@ -277,16 +274,6 @@ namespace Teller::Internal
       return;
     }
 
-#ifndef NDEBUG
-    static bool warned = false;
-    // 最初のupdate()の前にも来るのでLoopControllerの有無で判断する
-    if (!isClockActive() && !warned)
-    {
-      warned = true;
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: no LoopController, so events are processed without it. Using LoopController is recommended");
-    }
-#endif
-
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
@@ -299,7 +286,9 @@ namespace Teller::Internal
             closeWindow(*state);
             if (state->config.quitOnClose)
             {
-              quit();
+              // SDL3の後片付けはWindowのデストラクタが行う
+              // 先にSDL_Quit()を呼ぶとデストラクタが片付け済みのSDL3に触れる
+              std::exit(0);
             }
           }
           break;
@@ -340,16 +329,6 @@ namespace Teller::Internal
       }
     }
   }
-
-  void setEventsHandledByLoop(bool handled)
-  {
-    eventsHandledByLoop = handled;
-  }
-
-  bool areEventsHandledByLoop()
-  {
-    return eventsHandledByLoop;
-  }
 }
 
 namespace Teller
@@ -380,6 +359,9 @@ namespace Teller
     {
       return;
     }
+
+    // 通知を処理するLoopCtrlがないとウインドウが固まる
+    Internal::requireLoopCtrl("Teller::Window: create()");
 
     const WindowConfig& config = state_->config;
 
@@ -484,13 +466,6 @@ namespace Teller
 
   bool Window::isOpen() const
   {
-    // 自前のループの条件で毎回呼ばれることを当てにする
-    if (!Internal::eventsHandledByLoop)
-    {
-      Internal::deliverDraw();
-      Internal::discardAudio();
-      Internal::processEvents();
-    }
     return state_->handle != nullptr;
   }
 

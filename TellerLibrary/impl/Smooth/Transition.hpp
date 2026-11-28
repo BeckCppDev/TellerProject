@@ -33,6 +33,7 @@ namespace Teller::Internal
     void setNow(double target);
 
     // timeは0以上の有限の値で渡す
+    // 時間をLoopCtrlの周期で数えるので、LoopCtrlがあるときだけ呼ぶ
     void smooth(double target, Seconds time, Easing easing);
 
     // 値はその時点のまま残る

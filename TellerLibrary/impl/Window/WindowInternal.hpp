@@ -48,9 +48,6 @@ namespace Teller::Internal
     Transition yTransition;
   };
 
+  // LoopCtrl::update()だけが呼ぶ
   void processEvents();
-
-  // falseのときはWindow::isOpen()と同梱のmain()がprocessEvents()を呼ぶ
-  void setEventsHandledByLoop(bool handled);
-  [[nodiscard]] bool areEventsHandledByLoop();
 }

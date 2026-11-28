@@ -67,7 +67,7 @@ namespace Teller
     // Asset::update()で確定するまで鳴らない
     Internal::PlayRequest play() const;
 
-    // 直前のLoopController::update()までに鳴らした位置を、ファイルの先頭からの秒で返す
+    // 直前のLoopCtrl::update()までに鳴らした位置を、ファイルの先頭からの秒で返す
     // .loop()で繰り返しているときは、先頭に戻るたびに0から数え直す
     // play()を呼ばなかった周期があると0に戻る
     // Audioで購読していなくても、play()を呼んでいれば進む

@@ -271,7 +271,7 @@ namespace Teller
     // setProgress(Progress::finished)で一気に出したか
     bool skipped_ = false;
 
-    // 最後にshow()を呼んだ周期のtimer().frames()
+    // 最後にshow()を呼んだ周期のLoopCtrl::getFrames()
     std::uint64_t lastFrame_ = 0;
 
     // show()を呼んだ周期の数で、最初の周期は0
@@ -329,7 +329,7 @@ namespace Teller
     // 前の周期に渡さなかった文字列は進み具合を忘れ、次は1文字目から出す
     // 1周期に同じ文字列を何回渡しても進むのは1周期分
     // コピーしたFontは進み具合を写し、以降は別々に進む
-    // LoopControllerがないときは進み具合を覚えず、一度に全部出す
+    // LoopCtrlがないときは進み具合を覚えず、一度に全部出す
     // 位置を省略すると画面の中央、寄せ方を省略するとフォントの寄せ方
     // タグと{}の扱い、戻り値はtext()とText::show()と同じ
     template <Internal::TextValueType... Values>
@@ -361,7 +361,7 @@ namespace Teller
       std::string markup;
       Text text;
 
-      // 最後に渡された周期のtimer().frames()
+      // 最後に渡された周期のLoopCtrl::getFrames()
       std::uint64_t lastFrame = 0;
     };
 

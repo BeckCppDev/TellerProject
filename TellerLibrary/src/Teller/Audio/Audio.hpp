@@ -14,7 +14,7 @@ namespace Teller
   }
 
   // 購読したAssetの音を鳴らす
-  // 音はLoopController::update()のたびに1周期分ずつ作るので、LoopControllerが要る
+  // 音はLoopCtrl::update()のたびに1周期分ずつ作るので、LoopCtrlが要る
   // 音量とmute()は、このAudioで鳴らす全ての音にかかる
   class Audio
   {

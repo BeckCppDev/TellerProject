@@ -130,17 +130,4 @@ namespace Teller::Internal
     bus().subscribedSources.erase(source);
     releaseSourceSubscriptions(source);
   }
-
-  void discardAudio()
-  {
-#ifndef NDEBUG
-    static bool warned = false;
-    if (!warned && !bus().committed.empty())
-    {
-      warned = true;
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Sound: play() has no effect without LoopController::update()");
-    }
-#endif
-    clearPlays();
-  }
 }

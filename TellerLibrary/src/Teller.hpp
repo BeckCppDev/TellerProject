@@ -9,9 +9,7 @@
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Input/ButtonState.hpp>
 #include <Teller/Input/Input.hpp>
-#include <Teller/Loop/LoopController.hpp>
-#include <Teller/Loop/Quit.hpp>
-#include <Teller/Loop/Timer.hpp>
+#include <Teller/Loop/LoopCtrl.hpp>
 #include <Teller/Random/Randomizer.hpp>
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Smooth/Easing.hpp>

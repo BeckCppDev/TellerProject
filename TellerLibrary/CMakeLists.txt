@@ -15,9 +15,7 @@ target_sources(TellerLibrary
       src/Teller/Audio/Audio.hpp
       src/Teller/Input/ButtonState.hpp
       src/Teller/Input/Input.hpp
-      src/Teller/Loop/LoopController.hpp
-      src/Teller/Loop/Quit.hpp
-      src/Teller/Loop/Timer.hpp
+      src/Teller/Loop/LoopCtrl.hpp
       src/Teller/Random/Randomizer.hpp
       src/Teller/Smooth/Change.hpp
       src/Teller/Smooth/Easing.hpp
@@ -51,11 +49,7 @@ target_sources(TellerLibrary
     impl/Input/Input.cpp
     impl/Input/InputBus.hpp
     impl/Loop/ClockInternal.hpp
-    impl/Loop/LoopController.cpp
-    impl/Loop/Quit.cpp
-    impl/Loop/Timer.cpp
-    # 利用者がmain()を書かなかったときだけ取り込まれる
-    impl/Main/Main.cpp
+    impl/Loop/LoopCtrl.cpp
     impl/Random/Randomizer.cpp
     impl/Smooth/Change.cpp
     impl/Smooth/Transition.cpp

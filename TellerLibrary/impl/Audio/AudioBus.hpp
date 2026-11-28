@@ -10,7 +10,7 @@
 
 // 鳴らす指示の通り道と、音を作る処理の入口
 // 送り主はAudioを知らずに流し、Audioは購読している送り主の音だけを鳴らす
-// play()の指示は送り主のupdate()で確定し、LoopController::update()のたびに1周期分の音になる
+// play()の指示は送り主のupdate()で確定し、LoopCtrl::update()のたびに1周期分の音になる
 namespace Teller::Internal
 {
   struct SoundData
@@ -90,12 +90,8 @@ namespace Teller::Internal
   // 出力機器には送らない
   std::span<const float> generateAudioCycle(int frames);
 
-  // LoopController::update()が呼ぶ
+  // LoopCtrl::update()が呼ぶ
   void deliverAudio();
-
-  // LoopController::update()が呼ばれていない間に、isOpen()と同梱のmain()が呼ぶ
-  // 音を作らずに指示を捨てる
-  void discardAudio();
 
   // 音や送り主が消える前に、その音を読み出す資源とAudioが持つ関連の資源を片付ける
   void releaseSoundVoices(const SoundData* sound);

@@ -73,8 +73,9 @@ namespace Teller
 
     bool alwaysOnTop = false;
 
-    // プレイヤーが閉じたときにTeller::quit()を呼ぶ
-    // destroy()では呼ばない
+    // プレイヤーが閉じたときに、その場でプログラムを終了する
+    // main()の局所変数は破棄されない
+    // destroy()では終了しない
     bool quitOnClose = true;
   };
 
@@ -95,14 +96,13 @@ namespace Teller
 
     // 既に出ているときは何もしない
     // 失敗したときはisOpen()がfalseのままになる
+    // LoopCtrlがないときは、エラーの窓を出してプログラムを止める
     virtual void create();
 
     // 出ていないときは何もしない
     // 閉じた後もcreate()で再び出せる
     virtual void destroy();
 
-    // LoopController::update()を一度も呼んでいない間は、描画とOSからの通知もここで処理する
-    // TASで再現できないので推奨しない
     [[nodiscard]] virtual bool isOpen() const;
 
     // create()の前に呼んでもよい
