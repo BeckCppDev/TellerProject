@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Teller/Smooth/Change.hpp>
-#include <Teller/Units/FramesPerSecond.hpp>
 
 #include <memory>
 
@@ -47,15 +46,6 @@ namespace Teller
 
     // 音量の設定は変えずに無音にする
     virtual Change mute(bool muted);
-
-    // 指定していないときはlogicの値を返す
-    [[nodiscard]] virtual FramesPerSecond getSmoothRate() const;
-
-    // 次に始める変化から使う
-    virtual void setSmoothRate(FramesPerSecond rate);
-
-    // logicと同じに戻す
-    virtual void resetSmoothRate();
 
   private:
     std::unique_ptr<Internal::AudioState> state_;

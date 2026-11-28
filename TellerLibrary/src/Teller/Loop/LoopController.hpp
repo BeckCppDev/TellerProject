@@ -56,7 +56,7 @@ namespace Teller
     [[nodiscard]] virtual LoopCycle getCycle() const;
 
     // Asset::update()で確定した内容を描き、次の更新時刻まで待ち、timer()を1フレーム進め、OSからの通知を処理する
-    // 待っている間に.smooth()の変化をそれぞれの頻度で進める
+    // 待った後に.smooth()の変化を1周期分進める
     // 1周期以上遅れたときは遅れを取り戻さない
     virtual void update();
 

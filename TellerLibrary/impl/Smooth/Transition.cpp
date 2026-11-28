@@ -3,6 +3,7 @@
 #include <Loop/ClockInternal.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <utility>
 #include <vector>
 
@@ -23,12 +24,12 @@ namespace Teller::Internal
     {
       switch (easing)
       {
-        case Easing::easeOutCubic:
+        case Easing::outCubic:
         {
           const double u = 1.0 - t;
           return 1.0 - u * u * u;
         }
-        case Easing::easeInOutCubic:
+        case Easing::inOutCubic:
         {
           if (t < 0.5)
           {
@@ -37,11 +38,11 @@ namespace Teller::Internal
           const double u = -2.0 * t + 2.0;
           return 1.0 - u * u * u / 2.0;
         }
-        case Easing::easeInCubic:
+        case Easing::inCubic:
         {
           return t * t * t;
         }
-        case Easing::easeOutBack:
+        case Easing::outBack:
         {
           constexpr double overshoot = 1.70158;
           const double u = t - 1.0;
@@ -56,12 +57,10 @@ namespace Teller::Internal
     }
 
     // 端数は四捨五入する
-    std::int64_t toTicks(Seconds time, int fps)
+    std::int64_t toTicks(Seconds time)
     {
-      const double ticks = time.value() * static_cast<double>(fps);
-      // 0以下とNaNはすぐに反映する
-      // NaNも弾くため否定の形で比べる
-      if (!(ticks > 0.0))
+      const double ticks = time.value() * static_cast<double>(clockFps());
+      if (ticks <= 0.0)
       {
         return 0;
       }
@@ -93,14 +92,13 @@ namespace Teller::Internal
     handlers_.apply(target);
   }
 
-  SmoothState Transition::smooth(double target, Seconds time, Easing easing)
+  void Transition::smooth(double target, Seconds time, Easing easing)
   {
-    const int fps = handlers_.fps();
-    const std::int64_t ticks = isClockActive() ? toTicks(time, fps) : 0;
+    const std::int64_t ticks = isClockActive() ? toTicks(time) : 0;
     if (ticks <= 0 || !handlers_.canSmooth())
     {
       setNow(target);
-      return SmoothState(Progress::finished, 1.0);
+      return;
     }
 
     // 同じ目標なら変化を続ける
@@ -108,15 +106,11 @@ namespace Teller::Internal
     {
       if (running_)
       {
-        if (elapsedTicks_ == 0)
-        {
-          return SmoothState(Progress::started, 0.0);
-        }
-        return SmoothState(Progress::running, static_cast<double>(elapsedTicks_) / static_cast<double>(totalTicks_));
+        return;
       }
       if (handlers_.read() == target)
       {
-        return SmoothState(Progress::finished, 1.0);
+        return;
       }
       // 完了後に値がずれていたらやり直す
     }
@@ -128,34 +122,12 @@ namespace Teller::Internal
     easing_ = easing;
     totalTicks_ = ticks;
     elapsedTicks_ = 0;
-    fps_ = fps;
-    startFrame_ = clockFrames();
-    return SmoothState(Progress::started, 0.0);
   }
 
   void Transition::cancel()
   {
     hasTarget_ = false;
     running_ = false;
-  }
-
-  std::optional<double> Transition::nextPosition(std::uint64_t frame) const
-  {
-    if (!running_)
-    {
-      return std::nullopt;
-    }
-
-    // n回目の変化はn×logic÷fps周期目に起きる
-    // TASの再現性のため整数のまま比べる
-    const std::int64_t logicFps = clockFps();
-    const std::int64_t stepPosition = (elapsedTicks_ + 1) * logicFps;
-    const auto passedFrames = static_cast<std::int64_t>(frame - startFrame_);
-    if (stepPosition > passedFrames * fps_)
-    {
-      return std::nullopt;
-    }
-    return static_cast<double>(stepPosition - (passedFrames - 1) * fps_) / static_cast<double>(fps_);
   }
 
   void Transition::advance()
@@ -178,28 +150,13 @@ namespace Teller::Internal
     handlers_.apply(from_ + (to_ - from_) * ease(easing_, t));
   }
 
-  void advanceTransitions(std::uint64_t frame, const std::function<void(double)>& waitUntil)
+  void advanceTransitions()
   {
-    for (;;)
+    // apply中に一覧が変わっても壊れないよう添え字で回す
+    std::vector<Transition*>& transitions = registry();
+    for (std::size_t index = 0; index < transitions.size(); ++index)
     {
-      Transition* next = nullptr;
-      double nextPosition = 0.0;
-      for (Transition* transition : registry())
-      {
-        const std::optional<double> position = transition->nextPosition(frame);
-        if (position && (next == nullptr || *position < nextPosition))
-        {
-          next = transition;
-          nextPosition = *position;
-        }
-      }
-
-      if (next == nullptr)
-      {
-        return;
-      }
-      waitUntil(nextPosition);
-      next->advance();
+      transitions[index]->advance();
     }
   }
 }

@@ -2,7 +2,6 @@
 
 #include <Audio/AudioBus.hpp>
 #include <Loop/ClockInternal.hpp>
-#include <Smooth/SmoothRate.hpp>
 #include <Smooth/Transition.hpp>
 #include <Teller/Asset/Asset.hpp>
 
@@ -583,8 +582,6 @@ namespace Teller::Internal
     // 負なら1周期も作っておらず、最初の周期は変化させない
     double appliedGain = -1.0;
 
-    SmoothRateSetting smoothRate{ "Teller::Audio" };
-
     Transition volumeTransition;
     Transition muteTransition;
 
@@ -597,20 +594,17 @@ namespace Teller::Internal
         .read = [this] { return volume; },
         .apply = [this](double value) { volume = value; },
         .canSmooth = [] { return true; },
-        .fps = [this] { return smoothRate.fps(); },
       })
     , muteTransition({
         .read = [this] { return muteLevel; },
         .apply = [this](double value) { muteLevel = value; },
         .canSmooth = [] { return true; },
-        .fps = [this] { return smoothRate.fps(); },
       })
     , ignoredTransition({
         .read = [this] { return volume; },
         .apply = [](double) {},
         // .smooth()もすぐ終わる
         .canSmooth = [] { return false; },
-        .fps = [this] { return smoothRate.fps(); },
       })
   {
     engine().audios.push_back(this);
@@ -816,20 +810,5 @@ namespace Teller
   {
     state_->muted = muted;
     return Change(state_->muteTransition, muted ? 0.0 : 1.0);
-  }
-
-  FramesPerSecond Audio::getSmoothRate() const
-  {
-    return state_->smoothRate.fps();
-  }
-
-  void Audio::setSmoothRate(FramesPerSecond rate)
-  {
-    state_->smoothRate.set(rate);
-  }
-
-  void Audio::resetSmoothRate()
-  {
-    state_->smoothRate.reset();
   }
 }

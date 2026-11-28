@@ -1,12 +1,10 @@
 #pragma once
 
 #include <Teller/Smooth/Easing.hpp>
-#include <Teller/Smooth/Progress.hpp>
 #include <Teller/Units/Time.hpp>
 
 #include <cstdint>
 #include <functional>
-#include <optional>
 
 namespace Teller::Internal
 {
@@ -21,7 +19,6 @@ namespace Teller::Internal
       std::function<void(double)> apply;
       // falseのときは時間をかけずに反映する
       std::function<bool()> canSmooth;
-      std::function<int()> fps;
     };
 
     explicit Transition(Handlers handlers);
@@ -35,15 +32,13 @@ namespace Teller::Internal
 
     void setNow(double target);
 
-    SmoothState smooth(double target, Seconds time, Easing easing);
+    // timeは0以上の有限の値で渡す
+    void smooth(double target, Seconds time, Easing easing);
 
     // 値はその時点のまま残る
     void cancel();
 
-    // 次に進める位置がframeの周期の中に来ていれば、その位置を返す
-    // 位置は周期の始めが0.0、終わりが1.0
-    [[nodiscard]] std::optional<double> nextPosition(std::uint64_t frame) const;
-
+    // 1周期分進める
     void advance();
 
   private:
@@ -57,12 +52,8 @@ namespace Teller::Internal
     Easing easing_ = Easing::linear;
     std::int64_t totalTicks_ = 0;
     std::int64_t elapsedTicks_ = 0;
-    // 始めたときの頻度
-    std::int64_t fps_ = 0;
-    std::uint64_t startFrame_ = 0;
   };
 
-  // frameの周期の中で進める変化を位置の順に進める
-  // 進める前に、その位置をwaitUntilに渡して呼ぶ
-  void advanceTransitions(std::uint64_t frame, const std::function<void(double)>& waitUntil);
+  // 変化している全ての値を1周期分進める
+  void advanceTransitions();
 }

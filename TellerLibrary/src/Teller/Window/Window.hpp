@@ -2,7 +2,6 @@
 
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Units/Color.hpp>
-#include <Teller/Units/FramesPerSecond.hpp>
 #include <Teller/Units/Pixels.hpp>
 
 #include <memory>
@@ -77,10 +76,6 @@ namespace Teller
     // プレイヤーが閉じたときにTeller::quit()を呼ぶ
     // destroy()では呼ばない
     bool quitOnClose = true;
-
-    // .smooth()の変化を1秒あたりに進める回数
-    // 省略するとLoopControllerのlogicと同じになる
-    std::optional<FramesPerSecond> smoothRate;
   };
 
   namespace Internal
@@ -136,15 +131,6 @@ namespace Teller
     // create()の前は.smooth()を付けても即座に反映する
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
-
-    // 指定していないときはlogicの値を返す
-    [[nodiscard]] virtual FramesPerSecond getSmoothRate() const;
-
-    // 次に始める変化から使う
-    virtual void setSmoothRate(FramesPerSecond rate);
-
-    // logicと同じに戻す
-    virtual void resetSmoothRate();
 
   private:
     std::unique_ptr<Internal::WindowState> state_;

@@ -4,6 +4,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <cmath>
+
 namespace Teller
 {
   Change::Change(Internal::Transition& transition, double target) noexcept
@@ -20,23 +22,44 @@ namespace Teller
     }
   }
 
-  SmoothState Change::smooth(Seconds time, Easing easing)
+  void Change::smooth(Seconds time, Easing easing)
   {
+    // 弾いたときも文の終わりで反映させない
     smoothed_ = true;
-    return transition_->smooth(target_, time, easing);
+
+    // 無限大は終わらない変化になるので弾く
+    if (!std::isfinite(time.value()) || time.value() < 0.0)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: smooth() needs a time of 0 or more, but %g was given, so nothing is changed", time.value());
+      }
+#endif
+      return;
+    }
+
+    transition_->smooth(target_, time, easing);
   }
 
-  SmoothState Change::smooth(Seconds time, int easingId)
+  void Change::smooth(Seconds time, int easingId)
   {
     // Easingに種類を足したら上限も変える
-    constexpr int lastId = static_cast<int>(Easing::easeOutBack);
+    constexpr int lastId = static_cast<int>(Easing::outBack);
     if (easingId < 0 || easingId > lastId)
     {
 #ifndef NDEBUG
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: easing %d does not exist, so linear is used", easingId);
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: easing %d does not exist, so linear is used", easingId);
+      }
 #endif
       easingId = static_cast<int>(Easing::linear);
     }
-    return smooth(time, static_cast<Easing>(easingId));
+    smooth(time, static_cast<Easing>(easingId));
   }
 }

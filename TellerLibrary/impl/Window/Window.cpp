@@ -154,10 +154,6 @@ namespace Teller::Internal
         {
           return state.handle != nullptr;
         },
-        .fps = [&state]
-        {
-          return state.smoothRate.fps();
-        },
       };
     }
 
@@ -363,7 +359,6 @@ namespace Teller
   {
     state_->config = config;
     state_->owner = this;
-    state_->smoothRate.set(config.smoothRate);
   }
 
   Window::~Window()
@@ -585,20 +580,5 @@ namespace Teller
   Change Window::setY(Pixels y)
   {
     return Change(state_->yTransition, Internal::truncatedPx(y));
-  }
-
-  FramesPerSecond Window::getSmoothRate() const
-  {
-    return state_->smoothRate.fps();
-  }
-
-  void Window::setSmoothRate(FramesPerSecond rate)
-  {
-    state_->smoothRate.set(rate);
-  }
-
-  void Window::resetSmoothRate()
-  {
-    state_->smoothRate.reset();
   }
 }
