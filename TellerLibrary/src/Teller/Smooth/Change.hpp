@@ -2,7 +2,7 @@
 
 #include <Teller/Smooth/Easing.hpp>
 #include <Teller/Smooth/Progress.hpp>
-#include <Teller/Units/Duration.hpp>
+#include <Teller/Units/Time.hpp>
 
 namespace Teller
 {
@@ -29,10 +29,10 @@ namespace Teller
     // 毎ループ同じ目標で呼んだときは変化を続ける
     // 途中で目標が変わったときや、変化の後に値がずれたときは、今の値から変化をやり直す
     // LoopControllerがないときや時間が0のときは即座に反映する
-    SmoothState smooth(Duration time, Easing easing = Easing::linear);
+    SmoothState smooth(Seconds time, Easing easing = Easing::linear);
 
     // 存在しない番号はlinearとして扱う
-    SmoothState smooth(Duration time, int easingId);
+    SmoothState smooth(Seconds time, int easingId);
 
   private:
     Internal::Transition* transition_;

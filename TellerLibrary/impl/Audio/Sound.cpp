@@ -112,14 +112,14 @@ namespace Teller
   }
 
   // 何も指定していないSoundとAssetの破棄後は0とfalseを返す
-  Duration Sound::getPosition() const
+  double Sound::getPosition() const
   {
     const std::shared_ptr<Internal::SoundData> data = data_.lock();
     if (data == nullptr)
     {
-      return Duration::fromMicroseconds(0);
+      return 0.0;
     }
-    return Duration::fromMicroseconds(Internal::playbackStatus(data.get()).positionMicroseconds);
+    return static_cast<double>(Internal::playbackStatus(data.get()).positionMicroseconds) / 1'000'000.0;
   }
 
   bool Sound::isFinished() const

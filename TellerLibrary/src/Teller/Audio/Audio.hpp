@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Teller/Smooth/Change.hpp>
-#include <Teller/Units/FrameRate.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
 
 #include <memory>
 
@@ -49,10 +49,10 @@ namespace Teller
     virtual Change mute(bool muted);
 
     // 指定していないときはlogicの値を返す
-    [[nodiscard]] virtual FrameRate getSmoothRate() const;
+    [[nodiscard]] virtual FramesPerSecond getSmoothRate() const;
 
     // 次に始める変化から使う
-    virtual void setSmoothRate(FrameRate rate);
+    virtual void setSmoothRate(FramesPerSecond rate);
 
     // logicと同じに戻す
     virtual void resetSmoothRate();

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Teller/Units/FrameRate.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
 
 namespace Teller
 {
@@ -8,36 +8,36 @@ namespace Teller
   struct LoopControllerConfig
   {
     // 計算の更新回数
-    FrameRate logic = 30;
+    FramesPerSecond logic = 30;
 
     // 描画の更新回数
     // 補間の仕組みができるまでは使わず、logicの周期で描く
-    FrameRate display = 30;
+    FramesPerSecond display = 30;
   };
 
   // LoopController::getCycle()の戻り値
   class LoopCycle
   {
   public:
-    constexpr LoopCycle(FrameRate logic, FrameRate display) noexcept
+    constexpr LoopCycle(FramesPerSecond logic, FramesPerSecond display) noexcept
       : logic_(logic)
       , display_(display)
     {
     }
 
-    [[nodiscard]] constexpr FrameRate logic() const noexcept
+    [[nodiscard]] constexpr FramesPerSecond logic() const noexcept
     {
       return logic_;
     }
 
-    [[nodiscard]] constexpr FrameRate display() const noexcept
+    [[nodiscard]] constexpr FramesPerSecond display() const noexcept
     {
       return display_;
     }
 
   private:
-    FrameRate logic_;
-    FrameRate display_;
+    FramesPerSecond logic_;
+    FramesPerSecond display_;
   };
 
   // ループの最後でupdate()を呼ぶ

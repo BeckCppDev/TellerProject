@@ -6,6 +6,7 @@
 #include <Loop/ClockInternal.hpp>
 #include <Teller/Random/Random.hpp>
 #include <Text/TextMarkup.hpp>
+#include <Units/TruncatedPixels.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -342,15 +343,15 @@ namespace Teller::Internal
     }
 
     // 0以下の頻度は指定がなかったものとして扱う
-    int validEffectFps(const std::optional<FrameRate>& rate)
+    int validEffectFps(const std::optional<FramesPerSecond>& rate)
     {
       if (!rate)
       {
         return 0;
       }
-      if (rate->fps() > 0)
+      if (rate->value() > 0)
       {
-        return rate->fps();
+        return rate->value();
       }
 #ifndef NDEBUG
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Font: effectRate must be greater than 0, so logic is used");
@@ -513,8 +514,8 @@ namespace Teller
 {
   Font::Font(const std::shared_ptr<Internal::FontData>& data, const FontConfig& config)
     : data_(data)
-    , size_(Internal::clampFontSize(config.size.px()))
-    , speed_(config.speed.lps())
+    , size_(Internal::clampFontSize(config.size.value()))
+    , speed_(config.speed.value())
     , antialias_(config.antialias)
     , bold_(config.bold)
     , italic_(config.italic)
@@ -539,7 +540,7 @@ namespace Teller
 
   Text Font::text(std::string_view text, TextConfig config) const
   {
-    const double size = config.size.has_value() ? Internal::clampFontSize(config.size->px()) : size_;
+    const double size = config.size.has_value() ? Internal::clampFontSize(config.size->value()) : size_;
     Internal::TextStyle baseStyle;
     baseStyle.bold = bold_;
     baseStyle.italic = italic_;

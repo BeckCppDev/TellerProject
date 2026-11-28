@@ -4,6 +4,7 @@
 #include <Loop/ClockInternal.hpp>
 #include <Teller/Asset/Asset.hpp>
 #include <Teller/Loop/Quit.hpp>
+#include <Units/TruncatedPixels.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,7 @@ namespace Teller::Internal
     }
 
     // SDL3の最小・最大サイズでは0が制限なしを表す
-    int pxOrZero(const std::optional<Length>& value)
+    int pxOrZero(const std::optional<Pixels>& value)
     {
       return value ? truncatedPx(*value) : 0;
     }
@@ -405,7 +406,7 @@ namespace Teller
       state_->videoInitialized = true;
     }
 
-    const auto position = [&config](const std::optional<Length>& value) -> Sint64
+    const auto position = [&config](const std::optional<Pixels>& value) -> Sint64
     {
       if (config.centered || !value)
       {
@@ -548,12 +549,12 @@ namespace Teller
     return Internal::readOsWindowState(state_->handle).height;
   }
 
-  Change Window::setWidth(Length width)
+  Change Window::setWidth(Pixels width)
   {
     return Change(state_->widthTransition, Internal::truncatedPx(width));
   }
 
-  Change Window::setHeight(Length height)
+  Change Window::setHeight(Pixels height)
   {
     return Change(state_->heightTransition, Internal::truncatedPx(height));
   }
@@ -576,22 +577,22 @@ namespace Teller
     return Internal::readOsWindowState(state_->handle).y;
   }
 
-  Change Window::setX(Length x)
+  Change Window::setX(Pixels x)
   {
     return Change(state_->xTransition, Internal::truncatedPx(x));
   }
 
-  Change Window::setY(Length y)
+  Change Window::setY(Pixels y)
   {
     return Change(state_->yTransition, Internal::truncatedPx(y));
   }
 
-  FrameRate Window::getSmoothRate() const
+  FramesPerSecond Window::getSmoothRate() const
   {
     return state_->smoothRate.fps();
   }
 
-  void Window::setSmoothRate(FrameRate rate)
+  void Window::setSmoothRate(FramesPerSecond rate)
   {
     state_->smoothRate.set(rate);
   }

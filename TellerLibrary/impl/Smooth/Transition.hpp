@@ -2,7 +2,7 @@
 
 #include <Teller/Smooth/Easing.hpp>
 #include <Teller/Smooth/Progress.hpp>
-#include <Teller/Units/Duration.hpp>
+#include <Teller/Units/Time.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -35,7 +35,7 @@ namespace Teller::Internal
 
     void setNow(double target);
 
-    SmoothState smooth(double target, Duration time, Easing easing);
+    SmoothState smooth(double target, Seconds time, Easing easing);
 
     // 値はその時点のまま残る
     void cancel();

@@ -20,13 +20,13 @@ namespace Teller
     }
   }
 
-  SmoothState Change::smooth(Duration time, Easing easing)
+  SmoothState Change::smooth(Seconds time, Easing easing)
   {
     smoothed_ = true;
     return transition_->smooth(target_, time, easing);
   }
 
-  SmoothState Change::smooth(Duration time, int easingId)
+  SmoothState Change::smooth(Seconds time, int easingId)
   {
     // Easingに種類を足したら上限も変える
     constexpr int lastId = static_cast<int>(Easing::easeOutBack);

@@ -18,9 +18,11 @@
 #include <Teller/Smooth/Progress.hpp>
 #include <Teller/Units/Anchor.hpp>
 #include <Teller/Units/Color.hpp>
-#include <Teller/Units/Duration.hpp>
-#include <Teller/Units/FrameRate.hpp>
-#include <Teller/Units/LetterRate.hpp>
-#include <Teller/Units/Length.hpp>
+#include <Teller/Units/Degrees.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
+#include <Teller/Units/LettersPerSecond.hpp>
+#include <Teller/Units/Number.hpp>
+#include <Teller/Units/Pixels.hpp>
 #include <Teller/Units/Position.hpp>
+#include <Teller/Units/Time.hpp>
 #include <Teller/Window/Window.hpp>

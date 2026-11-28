@@ -24,12 +24,14 @@ target_sources(TellerLibrary
       src/Teller/Smooth/Progress.hpp
       src/Teller/Units/Anchor.hpp
       src/Teller/Units/Color.hpp
-      src/Teller/Units/Duration.hpp
-      src/Teller/Units/FrameRate.hpp
-      src/Teller/Units/LetterRate.hpp
-      src/Teller/Units/Length.hpp
+      src/Teller/Units/Degrees.hpp
+      src/Teller/Units/FramesPerSecond.hpp
+      src/Teller/Units/LettersPerSecond.hpp
       src/Teller/Units/Literals.hpp
+      src/Teller/Units/Number.hpp
+      src/Teller/Units/Pixels.hpp
       src/Teller/Units/Position.hpp
+      src/Teller/Units/Time.hpp
       src/Teller/Window/Window.hpp
 )
 
@@ -64,6 +66,7 @@ target_sources(TellerLibrary
     impl/Text/FontFile.hpp
     impl/Text/TextMarkup.cpp
     impl/Text/TextMarkup.hpp
+    impl/Units/TruncatedPixels.hpp
     impl/Window/Window.cpp
     impl/Window/WindowInternal.hpp
 )

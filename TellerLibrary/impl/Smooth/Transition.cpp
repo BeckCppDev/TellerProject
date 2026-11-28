@@ -56,17 +56,22 @@ namespace Teller::Internal
     }
 
     // 端数は四捨五入する
-    std::int64_t toTicks(Duration time, int fps)
+    std::int64_t toTicks(Seconds time, int fps)
     {
-      const std::int64_t microseconds = time.microseconds();
-      if (microseconds <= 0)
+      const double ticks = time.value() * static_cast<double>(fps);
+      // 0以下とNaNはすぐに反映する
+      // NaNも弾くため否定の形で比べる
+      if (!(ticks > 0.0))
       {
         return 0;
       }
-      // 桁あふれを防ぐため秒の整数部分と端数に分ける
-      const std::int64_t wholeSeconds = microseconds / 1'000'000;
-      const std::int64_t restMicroseconds = microseconds % 1'000'000;
-      return wholeSeconds * fps + (restMicroseconds * fps + 500'000) / 1'000'000;
+      // int64に収まらない長さは端に寄せる
+      constexpr double maxTicks = 0x1.0p62;
+      if (ticks >= maxTicks)
+      {
+        return static_cast<std::int64_t>(maxTicks);
+      }
+      return static_cast<std::int64_t>(ticks + 0.5);
     }
   }
 
@@ -88,7 +93,7 @@ namespace Teller::Internal
     handlers_.apply(target);
   }
 
-  SmoothState Transition::smooth(double target, Duration time, Easing easing)
+  SmoothState Transition::smooth(double target, Seconds time, Easing easing)
   {
     const int fps = handlers_.fps();
     const std::int64_t ticks = isClockActive() ? toTicks(time, fps) : 0;

@@ -2,8 +2,8 @@
 
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Units/Color.hpp>
-#include <Teller/Units/FrameRate.hpp>
-#include <Teller/Units/Length.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
+#include <Teller/Units/Pixels.hpp>
 
 #include <memory>
 #include <optional>
@@ -36,21 +36,21 @@ namespace Teller
   {
     std::string title = "Teller";
 
-    Length width = 640;
-    Length height = 480;
+    Pixels width = 640;
+    Pixels height = 480;
 
     // 省略した軸は画面の中央に置く
-    std::optional<Length> x;
-    std::optional<Length> y;
+    std::optional<Pixels> x;
+    std::optional<Pixels> y;
 
     // xとyより優先する
     bool centered = false;
 
     // 省略すると制限しない
-    std::optional<Length> minWidth;
-    std::optional<Length> minHeight;
-    std::optional<Length> maxWidth;
-    std::optional<Length> maxHeight;
+    std::optional<Pixels> minWidth;
+    std::optional<Pixels> minHeight;
+    std::optional<Pixels> maxWidth;
+    std::optional<Pixels> maxHeight;
 
     // 幅÷高さ
     // 0のときは固定しない
@@ -80,7 +80,7 @@ namespace Teller
 
     // .smooth()の変化を1秒あたりに進める回数
     // 省略するとLoopControllerのlogicと同じになる
-    std::optional<FrameRate> smoothRate;
+    std::optional<FramesPerSecond> smoothRate;
   };
 
   namespace Internal
@@ -125,8 +125,8 @@ namespace Teller
     [[nodiscard]] virtual int getHeight() const;
 
     // create()の前は.smooth()を付けても即座に反映する
-    virtual Change setWidth(Length width);
-    virtual Change setHeight(Length height);
+    virtual Change setWidth(Pixels width);
+    virtual Change setHeight(Pixels height);
 
     // create()の前は設定値を、後は実際の値を返す
     // create()の前で指定していない軸は0を返す
@@ -134,14 +134,14 @@ namespace Teller
     [[nodiscard]] virtual int getY() const;
 
     // create()の前は.smooth()を付けても即座に反映する
-    virtual Change setX(Length x);
-    virtual Change setY(Length y);
+    virtual Change setX(Pixels x);
+    virtual Change setY(Pixels y);
 
     // 指定していないときはlogicの値を返す
-    [[nodiscard]] virtual FrameRate getSmoothRate() const;
+    [[nodiscard]] virtual FramesPerSecond getSmoothRate() const;
 
     // 次に始める変化から使う
-    virtual void setSmoothRate(FrameRate rate);
+    virtual void setSmoothRate(FramesPerSecond rate);
 
     // logicと同じに戻す
     virtual void resetSmoothRate();

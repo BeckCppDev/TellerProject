@@ -818,12 +818,12 @@ namespace Teller
     return Change(state_->muteTransition, muted ? 0.0 : 1.0);
   }
 
-  FrameRate Audio::getSmoothRate() const
+  FramesPerSecond Audio::getSmoothRate() const
   {
     return state_->smoothRate.fps();
   }
 
-  void Audio::setSmoothRate(FrameRate rate)
+  void Audio::setSmoothRate(FramesPerSecond rate)
   {
     state_->smoothRate.set(rate);
   }

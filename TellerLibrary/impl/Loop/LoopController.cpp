@@ -30,16 +30,16 @@ namespace Teller::Internal
     PacingState pacing;
 
     // 呼ぶたびに警告が出ないよう、validFps()と分けて警告しない
-    FrameRate usableRate(FrameRate rate)
+    FramesPerSecond usableRate(FramesPerSecond rate)
     {
-      return rate.fps() > 0 ? rate : FrameRate(defaultFps);
+      return rate.value() > 0 ? rate : FramesPerSecond(defaultFps);
     }
 
-    int validFps(FrameRate rate)
+    int validFps(FramesPerSecond rate)
     {
-      if (rate.fps() > 0)
+      if (rate.value() > 0)
       {
-        return rate.fps();
+        return rate.value();
       }
 #ifndef NDEBUG
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::LoopController: logic must be greater than 0, so %d fps is used", defaultFps);

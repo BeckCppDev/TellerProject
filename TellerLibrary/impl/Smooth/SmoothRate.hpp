@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Teller/Units/FrameRate.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
 
 #include <optional>
 
@@ -14,7 +14,7 @@ namespace Teller::Internal
     explicit SmoothRateSetting(const char* owner) noexcept;
 
     // 0以下の頻度は警告を出し、指定がなかったものとして扱う
-    void set(std::optional<FrameRate> rate);
+    void set(std::optional<FramesPerSecond> rate);
 
     void reset() noexcept;
 
@@ -23,6 +23,6 @@ namespace Teller::Internal
 
   private:
     const char* owner_;
-    std::optional<FrameRate> rate_;
+    std::optional<FramesPerSecond> rate_;
   };
 }

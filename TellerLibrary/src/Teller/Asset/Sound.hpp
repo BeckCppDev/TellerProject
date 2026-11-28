@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Teller/Asset/AssetPath.hpp>
-#include <Teller/Units/Duration.hpp>
 
 #include <memory>
 
@@ -68,11 +67,11 @@ namespace Teller
     // Asset::update()で確定するまで鳴らない
     Internal::PlayRequest play() const;
 
-    // 直前のLoopController::update()までに鳴らした位置を、ファイルの先頭からの時間で返す
+    // 直前のLoopController::update()までに鳴らした位置を、ファイルの先頭からの秒で返す
     // .loop()で繰り返しているときは、先頭に戻るたびに0から数え直す
     // play()を呼ばなかった周期があると0に戻る
     // Audioで購読していなくても、play()を呼んでいれば進む
-    [[nodiscard]] Duration getPosition() const;
+    [[nodiscard]] double getPosition() const;
 
     // .loop()なしで最後まで鳴り、その後もplay()を呼び続けている間だけtrueを返す
     // play()を呼ばなかった周期があるか、.fromStart()で鳴らし直すとfalseに戻る

@@ -4,9 +4,9 @@
 #include <Teller/Smooth/Progress.hpp>
 #include <Teller/Units/Anchor.hpp>
 #include <Teller/Units/Color.hpp>
-#include <Teller/Units/FrameRate.hpp>
-#include <Teller/Units/LetterRate.hpp>
-#include <Teller/Units/Length.hpp>
+#include <Teller/Units/FramesPerSecond.hpp>
+#include <Teller/Units/LettersPerSecond.hpp>
+#include <Teller/Units/Pixels.hpp>
 #include <Teller/Units/Position.hpp>
 
 #include <charconv>
@@ -127,11 +127,11 @@ namespace Teller
     AssetPath path;
 
     // 1emのピクセル数で、小数も受け付ける
-    Length size = 16;
+    Pixels size = 16;
 
     // 1文字ずつ出す速さ
     // 0なら[speed]のタグがない部分を一度に出す
-    LetterRate speed = 0;
+    LettersPerSecond speed = 0;
 
     // falseなら点の中心が内側かどうかで塗る2値で描く
     bool antialias = false;
@@ -146,7 +146,7 @@ namespace Teller
 
     // 0なら縁取りなし
     // 小数は0の方向へ切り捨てる
-    Length outline = 0;
+    Pixels outline = 0;
     Color outlineColor = Color::black;
 
     // Text::show()とFont::show()で寄せ方を省略したときの寄せ方
@@ -155,7 +155,7 @@ namespace Teller
     // [shake]などの演出が動く頻度
     // 省略するとlogicの周期ごとに動き、logicより高くしてもlogicの周期ごとまでしか動かない
     // 低くすると、動かない周期は前の位置のまま描く
-    std::optional<FrameRate> effectRate;
+    std::optional<FramesPerSecond> effectRate;
   };
 
   // Font::text()に渡す設定
@@ -163,7 +163,7 @@ namespace Teller
   struct TextConfig
   {
     // 小数も受け付ける
-    std::optional<Length> size;
+    std::optional<Pixels> size;
   };
 
   // Font::text()が返す文

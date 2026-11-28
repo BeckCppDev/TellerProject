@@ -1,6 +1,7 @@
 #pragma once
 
-#include <Teller/Units/Length.hpp>
+#include <Teller/Units/Number.hpp>
+#include <Teller/Units/Pixels.hpp>
 
 #include <concepts>
 
@@ -8,16 +9,16 @@ namespace Teller
 {
   namespace Internal
   {
-    // boolは数値のつもりで渡すことがないので除く
+    // Pixelsか単位のない数値
     template <typename T>
-    concept PositionAxis = std::same_as<T, Length> || ((std::integral<T> || std::floating_point<T>) && !std::same_as<T, bool>);
+    concept PositionAxis = std::same_as<T, Pixels> || Number<T>;
 
     template <PositionAxis T>
     [[nodiscard]] constexpr double toPositionAxis(T value) noexcept
     {
-      if constexpr (std::same_as<T, Length>)
+      if constexpr (std::same_as<T, Pixels>)
       {
-        return value.px();
+        return value.value();
       }
       else
       {
