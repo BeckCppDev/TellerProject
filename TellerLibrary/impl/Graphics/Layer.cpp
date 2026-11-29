@@ -16,9 +16,10 @@ namespace Teller::Internal
     }
 
     // Order::byYで比べる中央下の点のy
+    // 回し続けている画像の重なる順が入れ替わり続けないよう、回転は含めない
     double bottomOf(const DrawnImageState& drawn)
     {
-      return drawn.y - static_cast<double>(currentFrame(drawn).surface->h) / 2.0;
+      return drawn.y - (1.0 - anchorRatio(drawn.anchor).y) * scaledHeight(drawn);
     }
   }
 

@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -19,13 +21,14 @@ namespace Teller::Internal
     // draw()を呼んだ順の通し番号
     std::uint64_t drawSequence = 0;
 
-    // 番号付きと番号なしのセッターで共有する
+    // 番号付きと番号なしの同じ名前のセッターで共有し、理由ごとに1回だけ警告する
     struct SetterWarned
     {
+      bool invalidId = false;
+      bool nothingDrawn = false;
       bool notFinite = false;
+      bool outOfRange = false;
     };
-    SetterWarned setXWarned;
-    SetterWarned setYWarned;
 
     // warnedは呼び出し元の関数ごとに持たせる
     void warnInvalidId([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] int id, [[maybe_unused]] const char* result)
@@ -61,6 +64,36 @@ namespace Teller::Internal
       }
       warned = true;
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: %s() needs a finite number, but %g was given, so nothing is changed", function, value);
+#endif
+    }
+
+    // highestが無限大のときは、lowest以上の値を求める文にする
+    void warnOutOfRange([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function, [[maybe_unused]] double lowest, [[maybe_unused]] double highest, [[maybe_unused]] double value)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      if (std::isinf(highest))
+      {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: %s() needs %g or more, but %g was given, so nothing is changed", function, lowest, value);
+        return;
+      }
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: %s() needs a value from %g to %g, but %g was given, so nothing is changed", function, lowest, highest, value);
+#endif
+    }
+
+    void warnFrameOutOfRange([[maybe_unused]] bool& warned, [[maybe_unused]] int frame, [[maybe_unused]] int count)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: setFrame() was given the frame %d, but the image has %d frames, so the frame is not changed", frame, count);
 #endif
     }
 
@@ -103,16 +136,16 @@ namespace Teller::Internal
       return failedPath;
     }
 
-    Transition::Handlers positionHandlers(double& position)
+    Transition::Handlers valueHandlers(double& value)
     {
       return {
-        .read = [&position]
+        .read = [&value]
         {
-          return position;
+          return value;
         },
-        .apply = [&position](double value)
+        .apply = [&value](double applied)
         {
-          position = value;
+          value = applied;
         },
         .canSmooth = []
         {
@@ -163,14 +196,166 @@ namespace Teller::Internal
     {
       return Change(std::vector<Transition*>{}, 0.0);
     }
+
+    // .smooth()を付けられるセッター
+    struct RealSetter
+    {
+      const char* name;
+      Transition DrawnImageState::* transition;
+
+      // 両端を含む
+      double lowest;
+      double highest;
+
+      SetterWarned warned;
+    };
+
+    constexpr double unbounded = std::numeric_limits<double>::infinity();
+    RealSetter xSetter{ "setX", &DrawnImageState::xTransition, -unbounded, unbounded, {} };
+    RealSetter ySetter{ "setY", &DrawnImageState::yTransition, -unbounded, unbounded, {} };
+    RealSetter scaleXSetter{ "setScaleX", &DrawnImageState::scaleXTransition, 0.0, unbounded, {} };
+    RealSetter scaleYSetter{ "setScaleY", &DrawnImageState::scaleYTransition, 0.0, unbounded, {} };
+    RealSetter rotationSetter{ "setRotation", &DrawnImageState::rotationTransition, -unbounded, unbounded, {} };
+    RealSetter opacitySetter{ "setOpacity", &DrawnImageState::opacityTransition, 0.0, 100.0, {} };
+
+    // 使えない値は警告を出してfalseを返す
+    bool acceptsValue(RealSetter& setter, double value)
+    {
+      if (!std::isfinite(value))
+      {
+        warnNotFinite(setter.warned.notFinite, setter.name, value);
+        return false;
+      }
+      if (value < setter.lowest || value > setter.highest)
+      {
+        warnOutOfRange(setter.warned.outOfRange, setter.name, setter.lowest, setter.highest, value);
+        return false;
+      }
+      return true;
+    }
+
+    // 番号を調べてから値を調べる
+    Change changeOne(ImageState& state, int id, RealSetter& setter, double value)
+    {
+      DrawnImageState* drawn = findDrawn(state, id);
+      if (drawn == nullptr)
+      {
+        warnInvalidId(setter.warned.invalidId, setter.name, id, "nothing is changed");
+        return noChange();
+      }
+      if (!acceptsValue(setter, value))
+      {
+        return noChange();
+      }
+      return Change(drawn->*setter.transition, value);
+    }
+
+    // 値を調べてから出ているものがあるかを調べる
+    Change changeAll(ImageState& state, RealSetter& setter, double value)
+    {
+      if (!acceptsValue(setter, value))
+      {
+        return noChange();
+      }
+      if (state.drawn.empty())
+      {
+        warnNothingDrawn(setter.warned.nothingDrawn, setter.name);
+        return noChange();
+      }
+      return Change(collectTransitions(state, setter.transition), value);
+    }
+
+    // 時間をかけずに変えるセッター
+    template <class T>
+    struct InstantSetter
+    {
+      const char* name;
+      T DrawnImageState::* member;
+
+      // 使えない値は警告を出してfalseを返す
+      // nullptrなら全ての値を受け付ける
+      bool (*accepts)(const ImageState& state, T value, SetterWarned& warned);
+
+      SetterWarned warned;
+    };
+
+    // コマの数は、同じImageから出したもの全てで同じ
+    bool acceptsFrame(const ImageState& state, int frame, SetterWarned& warned)
+    {
+      const int count = static_cast<int>(state.frames->size());
+      if (frame >= 0 && frame < count)
+      {
+        return true;
+      }
+      warnFrameOutOfRange(warned.outOfRange, frame, count);
+      return false;
+    }
+
+    InstantSetter<bool> visibleSetter{ "setVisible", &DrawnImageState::visible, nullptr, {} };
+    InstantSetter<bool> flipXSetter{ "setFlipX", &DrawnImageState::flipX, nullptr, {} };
+    InstantSetter<bool> flipYSetter{ "setFlipY", &DrawnImageState::flipY, nullptr, {} };
+    InstantSetter<Anchor> anchorSetter{ "setAnchor", &DrawnImageState::anchor, nullptr, {} };
+    InstantSetter<int> frameSetter{ "setFrame", &DrawnImageState::frame, acceptsFrame, {} };
+
+    // 番号を調べてから値を調べる
+    template <class T>
+    void setOne(ImageState& state, int id, InstantSetter<T>& setter, T value)
+    {
+      DrawnImageState* drawn = findDrawn(state, id);
+      if (drawn == nullptr)
+      {
+        warnInvalidId(setter.warned.invalidId, setter.name, id, "nothing is changed");
+        return;
+      }
+      if (setter.accepts != nullptr && !setter.accepts(state, value, setter.warned))
+      {
+        return;
+      }
+      drawn->*setter.member = value;
+    }
+
+    // 値を調べてから出ているものがあるかを調べる
+    template <class T>
+    void setAll(ImageState& state, InstantSetter<T>& setter, T value)
+    {
+      if (setter.accepts != nullptr && !setter.accepts(state, value, setter.warned))
+      {
+        return;
+      }
+      if (state.drawn.empty())
+      {
+        warnNothingDrawn(setter.warned.nothingDrawn, setter.name);
+        return;
+      }
+      for (const auto& [id, drawn] : state.drawn)
+      {
+        (*drawn).*setter.member = value;
+      }
+    }
+
+    // 使えない番号は警告を出してnullptrを返す
+    // warnedは呼び出し元の関数ごとに持たせ、resultは警告の文に入れる戻り値
+    const DrawnImageState* findForGetter(ImageState& state, int id, bool& warned, const char* function, const char* result)
+    {
+      const DrawnImageState* drawn = findDrawn(state, id);
+      if (drawn == nullptr)
+      {
+        warnInvalidId(warned, function, id, result);
+      }
+      return drawn;
+    }
   }
 
   DrawnImageState::DrawnImageState(const ImageState& owner, std::uint64_t sequence)
     : owner(&owner)
     , frames(owner.frames)
     , sequence(sequence)
-    , xTransition(positionHandlers(x))
-    , yTransition(positionHandlers(y))
+    , xTransition(valueHandlers(x))
+    , yTransition(valueHandlers(y))
+    , scaleXTransition(valueHandlers(scaleX))
+    , scaleYTransition(valueHandlers(scaleY))
+    , rotationTransition(valueHandlers(rotation))
+    , opacityTransition(valueHandlers(opacity))
   {
   }
 
@@ -185,9 +370,46 @@ namespace Teller::Internal
     eraseAll(*this);
   }
 
+  // frameはsetFrame()が範囲を調べてから入れる
   const ImageData& currentFrame(const DrawnImageState& drawn)
   {
-    return *drawn.frames->front();
+    return *(*drawn.frames)[static_cast<std::size_t>(drawn.frame)];
+  }
+
+  AnchorRatio anchorRatio(Anchor anchor)
+  {
+    switch (anchor)
+    {
+      case Anchor::topLeft:
+        return { 0.0, 0.0 };
+      case Anchor::top:
+        return { 0.5, 0.0 };
+      case Anchor::topRight:
+        return { 1.0, 0.0 };
+      case Anchor::left:
+        return { 0.0, 0.5 };
+      case Anchor::right:
+        return { 1.0, 0.5 };
+      case Anchor::bottomLeft:
+        return { 0.0, 1.0 };
+      case Anchor::bottom:
+        return { 0.5, 1.0 };
+      case Anchor::bottomRight:
+        return { 1.0, 1.0 };
+      case Anchor::center:
+      default:
+        return { 0.5, 0.5 };
+    }
+  }
+
+  double scaledWidth(const DrawnImageState& drawn)
+  {
+    return static_cast<double>(currentFrame(drawn).surface->w) * (std::max)(drawn.scaleX, 0.0) / 100.0;
+  }
+
+  double scaledHeight(const DrawnImageState& drawn)
+  {
+    return static_cast<double>(currentFrame(drawn).surface->h) * (std::max)(drawn.scaleY, 0.0) / 100.0;
   }
 }
 
@@ -213,60 +435,156 @@ namespace Teller
 
   double DrawnImage::getX() const
   {
-    const Internal::DrawnImageState* drawn = Internal::findDrawn(*state_, id_);
-    if (drawn == nullptr)
-    {
-      static bool warned = false;
-      Internal::warnInvalidId(warned, "getX", id_, "0 is returned");
-      return 0.0;
-    }
-    return drawn->x;
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getX", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->x;
   }
 
   double DrawnImage::getY() const
   {
-    const Internal::DrawnImageState* drawn = Internal::findDrawn(*state_, id_);
-    if (drawn == nullptr)
-    {
-      static bool warned = false;
-      Internal::warnInvalidId(warned, "getY", id_, "0 is returned");
-      return 0.0;
-    }
-    return drawn->y;
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getY", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->y;
   }
 
   Change DrawnImage::setX(Pixels x)
   {
-    Internal::DrawnImageState* drawn = Internal::findDrawn(*state_, id_);
-    if (drawn == nullptr)
-    {
-      static bool warned = false;
-      Internal::warnInvalidId(warned, "setX", id_, "nothing is changed");
-      return Internal::noChange();
-    }
-    if (!std::isfinite(x.value()))
-    {
-      Internal::warnNotFinite(Internal::setXWarned.notFinite, "setX", x.value());
-      return Internal::noChange();
-    }
-    return Change(drawn->xTransition, x.value());
+    return Internal::changeOne(*state_, id_, Internal::xSetter, x.value());
   }
 
   Change DrawnImage::setY(Pixels y)
   {
-    Internal::DrawnImageState* drawn = Internal::findDrawn(*state_, id_);
-    if (drawn == nullptr)
-    {
-      static bool warned = false;
-      Internal::warnInvalidId(warned, "setY", id_, "nothing is changed");
-      return Internal::noChange();
-    }
-    if (!std::isfinite(y.value()))
-    {
-      Internal::warnNotFinite(Internal::setYWarned.notFinite, "setY", y.value());
-      return Internal::noChange();
-    }
-    return Change(drawn->yTransition, y.value());
+    return Internal::changeOne(*state_, id_, Internal::ySetter, y.value());
+  }
+
+  double DrawnImage::getScaleX() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getScaleX", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->scaleX;
+  }
+
+  double DrawnImage::getScaleY() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getScaleY", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->scaleY;
+  }
+
+  Change DrawnImage::setScaleX(double percent)
+  {
+    return Internal::changeOne(*state_, id_, Internal::scaleXSetter, percent);
+  }
+
+  Change DrawnImage::setScaleY(double percent)
+  {
+    return Internal::changeOne(*state_, id_, Internal::scaleYSetter, percent);
+  }
+
+  double DrawnImage::getRotation() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getRotation", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->rotation;
+  }
+
+  Change DrawnImage::setRotation(Degrees angle)
+  {
+    return Internal::changeOne(*state_, id_, Internal::rotationSetter, angle.value());
+  }
+
+  double DrawnImage::getOpacity() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getOpacity", "0 is returned");
+    return drawn == nullptr ? 0.0 : drawn->opacity;
+  }
+
+  Change DrawnImage::setOpacity(double percent)
+  {
+    return Internal::changeOne(*state_, id_, Internal::opacitySetter, percent);
+  }
+
+  bool DrawnImage::isVisible() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "isVisible", "false is returned");
+    return drawn != nullptr && drawn->visible;
+  }
+
+  void DrawnImage::setVisible(bool visible)
+  {
+    Internal::setOne(*state_, id_, Internal::visibleSetter, visible);
+  }
+
+  bool DrawnImage::isFlipX() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "isFlipX", "false is returned");
+    return drawn != nullptr && drawn->flipX;
+  }
+
+  bool DrawnImage::isFlipY() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "isFlipY", "false is returned");
+    return drawn != nullptr && drawn->flipY;
+  }
+
+  void DrawnImage::setFlipX(bool flip)
+  {
+    Internal::setOne(*state_, id_, Internal::flipXSetter, flip);
+  }
+
+  void DrawnImage::setFlipY(bool flip)
+  {
+    Internal::setOne(*state_, id_, Internal::flipYSetter, flip);
+  }
+
+  Anchor DrawnImage::getAnchor() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getAnchor", "Anchor::center is returned");
+    return drawn == nullptr ? Anchor::center : drawn->anchor;
+  }
+
+  void DrawnImage::setAnchor(Anchor anchor)
+  {
+    Internal::setOne(*state_, id_, Internal::anchorSetter, anchor);
+  }
+
+  int DrawnImage::getFrame() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getFrame", "0 is returned");
+    return drawn == nullptr ? 0 : drawn->frame;
+  }
+
+  void DrawnImage::setFrame(int frame)
+  {
+    Internal::setOne(*state_, id_, Internal::frameSetter, frame);
+  }
+
+  int DrawnImage::getFrameCount() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getFrameCount", "0 is returned");
+    return drawn == nullptr ? 0 : static_cast<int>(drawn->frames->size());
+  }
+
+  // draw()は全てのコマを読めたときだけ出すので、surfaceは必ずある
+  int DrawnImage::getWidth() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getWidth", "0 is returned");
+    return drawn == nullptr ? 0 : Internal::currentFrame(*drawn).surface->w;
+  }
+
+  int DrawnImage::getHeight() const
+  {
+    static bool warned = false;
+    const Internal::DrawnImageState* drawn = Internal::findForGetter(*state_, id_, warned, "getHeight", "0 is returned");
+    return drawn == nullptr ? 0 : Internal::currentFrame(*drawn).surface->h;
   }
 
   // グローバル変数の初期化から呼ばれるので、層の中身とファイルには触れない
@@ -399,34 +717,57 @@ namespace Teller
 
   Change Image::setX(Pixels x)
   {
-    if (!std::isfinite(x.value()))
-    {
-      Internal::warnNotFinite(Internal::setXWarned.notFinite, "setX", x.value());
-      return Internal::noChange();
-    }
-    if (state_->drawn.empty())
-    {
-      static bool warned = false;
-      Internal::warnNothingDrawn(warned, "setX");
-      return Internal::noChange();
-    }
-    return Change(Internal::collectTransitions(*state_, &Internal::DrawnImageState::xTransition), x.value());
+    return Internal::changeAll(*state_, Internal::xSetter, x.value());
   }
 
   Change Image::setY(Pixels y)
   {
-    if (!std::isfinite(y.value()))
-    {
-      Internal::warnNotFinite(Internal::setYWarned.notFinite, "setY", y.value());
-      return Internal::noChange();
-    }
-    if (state_->drawn.empty())
-    {
-      static bool warned = false;
-      Internal::warnNothingDrawn(warned, "setY");
-      return Internal::noChange();
-    }
-    return Change(Internal::collectTransitions(*state_, &Internal::DrawnImageState::yTransition), y.value());
+    return Internal::changeAll(*state_, Internal::ySetter, y.value());
+  }
+
+  Change Image::setScaleX(double percent)
+  {
+    return Internal::changeAll(*state_, Internal::scaleXSetter, percent);
+  }
+
+  Change Image::setScaleY(double percent)
+  {
+    return Internal::changeAll(*state_, Internal::scaleYSetter, percent);
+  }
+
+  Change Image::setRotation(Degrees angle)
+  {
+    return Internal::changeAll(*state_, Internal::rotationSetter, angle.value());
+  }
+
+  Change Image::setOpacity(double percent)
+  {
+    return Internal::changeAll(*state_, Internal::opacitySetter, percent);
+  }
+
+  void Image::setVisible(bool visible)
+  {
+    Internal::setAll(*state_, Internal::visibleSetter, visible);
+  }
+
+  void Image::setFlipX(bool flip)
+  {
+    Internal::setAll(*state_, Internal::flipXSetter, flip);
+  }
+
+  void Image::setFlipY(bool flip)
+  {
+    Internal::setAll(*state_, Internal::flipYSetter, flip);
+  }
+
+  void Image::setAnchor(Anchor anchor)
+  {
+    Internal::setAll(*state_, Internal::anchorSetter, anchor);
+  }
+
+  void Image::setFrame(int frame)
+  {
+    Internal::setAll(*state_, Internal::frameSetter, frame);
   }
 
   DrawnImage Image::operator[](int id)

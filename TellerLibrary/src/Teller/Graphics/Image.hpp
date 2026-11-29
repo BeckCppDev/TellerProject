@@ -2,8 +2,11 @@
 
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Smooth/Change.hpp>
+#include <Teller/Units/Anchor.hpp>
+#include <Teller/Units/Degrees.hpp>
 #include <Teller/Units/Pixels.hpp>
 
+#include <concepts>
 #include <initializer_list>
 #include <memory>
 
@@ -23,7 +26,7 @@ namespace Teller
   public:
     void erase();
 
-    // 画像の中心の位置
+    // 寄せ方の点の位置
     // 画面の中央が0で、xは右、yは上が正
     // 番号が使えないときは0を返す
     [[nodiscard]] double getX() const;
@@ -32,6 +35,73 @@ namespace Teller
     // NaNと無限大は警告を出して何もしない
     Change setX(Pixels x);
     Change setY(Pixels y);
+
+    // 拡大率(%)で、100が元の大きさ
+    // 最初は100で、番号が使えないときは0を返す
+    [[nodiscard]] double getScaleX() const;
+    [[nodiscard]] double getScaleY() const;
+
+    // 寄せ方の点を中心に拡大する
+    // 0未満、NaN、無限大は警告を出して何もしない
+    Change setScaleX(double percent);
+    Change setScaleY(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setScaleX(T) = delete;
+    template <std::same_as<bool> T>
+    Change setScaleY(T) = delete;
+
+    // 度で、時計回りが正
+    // 360で割った余りにせず、設定した値を返す
+    // 最初は0で、番号が使えないときは0を返す
+    [[nodiscard]] double getRotation() const;
+
+    // 寄せ方の点を中心に回す
+    // NaNと無限大は警告を出して何もしない
+    Change setRotation(Degrees angle);
+
+    // 濃さ(0〜100)で、0なら見えない
+    // 最初は100で、番号が使えないときは0を返す
+    [[nodiscard]] double getOpacity() const;
+
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    Change setOpacity(double percent);
+
+    template <std::same_as<bool> T>
+    Change setOpacity(T) = delete;
+
+    // setOpacity()の濃さとは別に持つ
+    // 最初はtrueで、番号が使えないときはfalseを返す
+    [[nodiscard]] bool isVisible() const;
+    void setVisible(bool visible);
+
+    // 描く範囲は変えずに絵だけを裏返す
+    // 最初はfalseで、番号が使えないときはfalseを返す
+    [[nodiscard]] bool isFlipX() const;
+    [[nodiscard]] bool isFlipY() const;
+    void setFlipX(bool flip);
+    void setFlipY(bool flip);
+
+    // setX()とsetY()の位置に合わせる箱の点で、拡大と回転の中心にもなる
+    // 最初と、番号が使えないときはAnchor::center
+    [[nodiscard]] Anchor getAnchor() const;
+    void setAnchor(Anchor anchor);
+
+    // 最初のコマが0
+    // 最初と、番号が使えないときは0を返す
+    [[nodiscard]] int getFrame() const;
+
+    // 範囲外の番号は警告を出して今のコマのままにする
+    void setFrame(int frame);
+
+    // 番号が使えないときは0を返す
+    [[nodiscard]] int getFrameCount() const;
+
+    // 拡大する前の、表示しているコマの大きさ
+    // 番号が使えないときは0を返す
+    [[nodiscard]] int getWidth() const;
+    [[nodiscard]] int getHeight() const;
 
   private:
     friend class Image;
@@ -79,6 +149,27 @@ namespace Teller
     // 何も出ていないときと、NaNと無限大は、警告を出して何もしない
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
+
+    // 出ている全てにかかり、受け付ける値はDrawnImageの同じ名前のセッターと同じ
+    // 何も出ていないときは警告を出して何もしない
+    virtual Change setScaleX(double percent);
+    virtual Change setScaleY(double percent);
+    template <std::same_as<bool> T>
+    Change setScaleX(T) = delete;
+    template <std::same_as<bool> T>
+    Change setScaleY(T) = delete;
+
+    virtual Change setRotation(Degrees angle);
+
+    virtual Change setOpacity(double percent);
+    template <std::same_as<bool> T>
+    Change setOpacity(T) = delete;
+
+    virtual void setVisible(bool visible);
+    virtual void setFlipX(bool flip);
+    virtual void setFlipY(bool flip);
+    virtual void setAnchor(Anchor anchor);
+    virtual void setFrame(int frame);
 
     // draw()が返した番号で、出したもの1つを操作する
     [[nodiscard]] virtual DrawnImage operator[](int id);

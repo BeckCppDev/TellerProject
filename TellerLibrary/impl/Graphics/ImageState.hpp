@@ -36,12 +36,31 @@ namespace Teller::Internal
     // 全ての層で通しの、draw()を呼んだ順
     std::uint64_t sequence;
 
-    // 画像の中心の位置で、画面の中央が0、yは上が正
+    // 寄せ方の点の位置で、画面の中央が0、yは上が正
     double x = 0.0;
     double y = 0.0;
 
+    // Easing::outBackの途中では範囲の外に出ることがあり、描くときだけ範囲に収める
+    double scaleX = 100.0;
+    double scaleY = 100.0;
+    double rotation = 0.0;
+    double opacity = 100.0;
+
+    bool visible = true;
+    bool flipX = false;
+    bool flipY = false;
+    Anchor anchor = Anchor::center;
+
+    // framesの添え字
+    int frame = 0;
+
+    // 上の値を参照するので、値より後に並べる
     Transition xTransition;
     Transition yTransition;
+    Transition scaleXTransition;
+    Transition scaleYTransition;
+    Transition rotationTransition;
+    Transition opacityTransition;
   };
 
   struct ImageState
@@ -68,4 +87,16 @@ namespace Teller::Internal
   };
 
   const ImageData& currentFrame(const DrawnImageState& drawn);
+
+  // 箱の左上を0、右下を1とした寄せ方の点の位置で、yは下が正
+  struct AnchorRatio
+  {
+    double x;
+    double y;
+  };
+  AnchorRatio anchorRatio(Anchor anchor);
+
+  // 回す前の箱の大きさで、拡大率が0未満のときは0
+  double scaledWidth(const DrawnImageState& drawn);
+  double scaledHeight(const DrawnImageState& drawn);
 }

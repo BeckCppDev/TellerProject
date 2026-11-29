@@ -774,28 +774,72 @@ namespace Teller::Internal
       {
         // ドット絵をにじませない
         SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+
+        // アルファのない形式ではSDL3がSDL_BLENDMODE_NONEにし、setOpacity()が効かなくなる
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
       }
       state.textures.emplace(&image, texture);
       return texture;
     }
 
+    double snapToPixel(double value)
+    {
+      return std::floor(value + 0.5);
+    }
+
     // centerXとcenterYは画面の中央のSDL3の座標
     void renderImage(WindowState& state, const DrawnImageState& drawn, double centerX, double centerY)
     {
+      if (!drawn.visible)
+      {
+        return;
+      }
       const ImageData& image = currentFrame(drawn);
       SDL_Texture* texture = textureOf(state, image);
       if (texture == nullptr)
       {
         return;
       }
-      const double width = image.surface->w;
-      const double height = image.surface->h;
 
-      // 左上を整数のピクセルにそろえる
-      const double left = std::floor(centerX + drawn.x - width / 2.0 + 0.5);
-      const double top = std::floor(centerY - drawn.y - height / 2.0 + 0.5);
-      const SDL_FRect destination{ static_cast<float>(left), static_cast<float>(top), static_cast<float>(width), static_cast<float>(height) };
-      SDL_RenderTexture(state.renderer, texture, nullptr, &destination);
+      const AnchorRatio ratio = anchorRatio(drawn.anchor);
+      const double width = scaledWidth(drawn);
+      const double height = scaledHeight(drawn);
+      const double anchorX = centerX + drawn.x;
+      const double anchorY = centerY - drawn.y;
+      const double unsnappedLeft = anchorX - ratio.x * width;
+      const double unsnappedTop = anchorY - ratio.y * height;
+
+      // 辺ごとに整数のピクセルにそろえる
+      const double left = snapToPixel(unsnappedLeft);
+      const double top = snapToPixel(unsnappedTop);
+      const double right = snapToPixel(unsnappedLeft + width);
+      const double bottom = snapToPixel(unsnappedTop + height);
+      if (right <= left || bottom <= top)
+      {
+        return;
+      }
+      const SDL_FRect destination{ static_cast<float>(left), static_cast<float>(top), static_cast<float>(right - left), static_cast<float>(bottom - top) };
+
+      // destinationの左上から測る
+      const SDL_FPoint pivot{ static_cast<float>(ratio.x * (right - left)), static_cast<float>(ratio.y * (bottom - top)) };
+
+      // SDL3の反転はdestinationを動かさない
+      int flip = SDL_FLIP_NONE;
+      if (drawn.flipX)
+      {
+        flip |= SDL_FLIP_HORIZONTAL;
+      }
+      if (drawn.flipY)
+      {
+        flip |= SDL_FLIP_VERTICAL;
+      }
+
+      // テクスチャは出したもの全てで共有するので、描くたびに入れ直す
+      const double opacity = std::clamp(drawn.opacity, 0.0, 100.0);
+      SDL_SetTextureAlphaModFloat(texture, static_cast<float>(opacity / 100.0));
+
+      // SDL3の角度も度で時計回りが正
+      SDL_RenderTextureRotated(state.renderer, texture, nullptr, &destination, drawn.rotation, &pivot, static_cast<SDL_FlipMode>(flip));
     }
 
     WindowState* findState(SDL_WindowID id)

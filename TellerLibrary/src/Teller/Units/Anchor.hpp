@@ -2,7 +2,7 @@
 
 namespace Teller
 {
-  // show()の位置に合わせる、描くものを囲む箱の点
+  // 位置に合わせる、描くものを囲む箱の点
   enum class Anchor
   {
     topLeft,
