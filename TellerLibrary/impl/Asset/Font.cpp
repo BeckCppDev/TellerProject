@@ -62,7 +62,7 @@ namespace Teller::Internal
   namespace
   {
     // 濃さを透明度にした白い絵を作り、色は描くときに掛ける
-    std::shared_ptr<ImageData> makeAlphaImage(const void* source, const unsigned char* alpha, int width, int height)
+    std::shared_ptr<ImageData> makeAlphaImage(const unsigned char* alpha, int width, int height)
     {
       if (width <= 0 || height <= 0)
       {
@@ -87,7 +87,7 @@ namespace Teller::Internal
         }
       }
 
-      auto image = std::make_shared<ImageData>(source, std::filesystem::path(), std::filesystem::path());
+      auto image = std::make_shared<ImageData>(std::filesystem::path(), std::filesystem::path());
       image->surface = surface;
       image->loadAttempted = true;
       return image;
@@ -103,7 +103,7 @@ namespace Teller::Internal
 
       const GlyphBitmap bitmap = font.file->render(glyph, size, style);
       CachedGlyph cached;
-      cached.image = makeAlphaImage(font.source, bitmap.alpha.data(), bitmap.width, bitmap.height);
+      cached.image = makeAlphaImage(bitmap.alpha.data(), bitmap.width, bitmap.height);
       cached.left = bitmap.left;
       cached.top = bitmap.top;
       cached.advance = bitmap.advance;
@@ -118,7 +118,7 @@ namespace Teller::Internal
       {
         return found->second;
       }
-      std::shared_ptr<ImageData> image = makeAlphaImage(font.source, nullptr, width, height);
+      std::shared_ptr<ImageData> image = makeAlphaImage(nullptr, width, height);
       font.lineImages.emplace(key, image);
       return image;
     }

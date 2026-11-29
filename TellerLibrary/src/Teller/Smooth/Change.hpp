@@ -3,6 +3,8 @@
 #include <Teller/Smooth/Easing.hpp>
 #include <Teller/Units/Time.hpp>
 
+#include <vector>
+
 namespace Teller
 {
   namespace Internal
@@ -16,7 +18,12 @@ namespace Teller
   {
   public:
     // ライブラリの内部で使う
-    Change(Internal::Transition& transition, double target) noexcept;
+    Change(Internal::Transition& transition, double target);
+
+    // ライブラリの内部で使う
+    // 複数の値を同じ目標へ変える
+    // 空のときは何も変えない
+    Change(std::vector<Internal::Transition*> transitions, double target);
 
     ~Change();
 
@@ -37,7 +44,7 @@ namespace Teller
     void smooth(Seconds time, int easingId);
 
   private:
-    Internal::Transition* transition_;
+    std::vector<Internal::Transition*> transitions_;
     double target_;
     bool smoothed_ = false;
   };

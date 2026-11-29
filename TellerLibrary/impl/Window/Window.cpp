@@ -1,4 +1,5 @@
 #include <Window/WindowInternal.hpp>
+#include <Graphics/LayerState.hpp>
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Units/ColorAccess.hpp>
@@ -500,11 +501,13 @@ namespace Teller::Internal
       state.aspectRatioTransition.cancel();
       state.backgroundColorTransition.cancel();
 
-      removeDrawListener(state);
+      removeDrawTarget(state);
 
       // 閉じた後に届く通知はウインドウを特定できず捨てるので、ここで離したことにする
       releaseWindowKeys(state.owner);
 
+      // GPU上の画像はrendererと一緒に消える
+      state.textures.clear();
       if (state.renderer != nullptr)
       {
         SDL_DestroyRenderer(state.renderer);
@@ -755,6 +758,46 @@ namespace Teller::Internal
       return handlers;
     }
 
+    // 作れなかったときもnullptrを覚え、毎周期作り直さない
+    SDL_Texture* textureOf(WindowState& state, const ImageData& image)
+    {
+      if (const auto found = state.textures.find(&image); found != state.textures.end())
+      {
+        return found->second;
+      }
+      SDL_Texture* texture = SDL_CreateTextureFromSurface(state.renderer, image.surface);
+      if (texture == nullptr)
+      {
+        logError("SDL_CreateTextureFromSurface");
+      }
+      else
+      {
+        // ドット絵をにじませない
+        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+      }
+      state.textures.emplace(&image, texture);
+      return texture;
+    }
+
+    // centerXとcenterYは画面の中央のSDL3の座標
+    void renderImage(WindowState& state, const DrawnImageState& drawn, double centerX, double centerY)
+    {
+      const ImageData& image = currentFrame(drawn);
+      SDL_Texture* texture = textureOf(state, image);
+      if (texture == nullptr)
+      {
+        return;
+      }
+      const double width = image.surface->w;
+      const double height = image.surface->h;
+
+      // 左上を整数のピクセルにそろえる
+      const double left = std::floor(centerX + drawn.x - width / 2.0 + 0.5);
+      const double top = std::floor(centerY - drawn.y - height / 2.0 + 0.5);
+      const SDL_FRect destination{ static_cast<float>(left), static_cast<float>(top), static_cast<float>(width), static_cast<float>(height) };
+      SDL_RenderTexture(state.renderer, texture, nullptr, &destination);
+    }
+
     WindowState* findState(SDL_WindowID id)
     {
       SDL_Window* handle = SDL_GetWindowFromID(id);
@@ -795,7 +838,7 @@ namespace Teller::Internal
   {
   }
 
-  void WindowState::onFrame(std::span<const DrawMessage>)
+  void WindowState::render()
   {
     if (renderer == nullptr)
     {
@@ -819,15 +862,36 @@ namespace Teller::Internal
     const SDL_FRect screen{ 0.0f, 0.0f, static_cast<float>(screenWidth), static_cast<float>(screenHeight) };
     SDL_RenderFillRect(renderer, &screen);
 
+    // 層は作った順に奥から描く
+    const double centerX = screenWidth / 2.0;
+    const double centerY = screenHeight / 2.0;
+    for (const LayerState* layer : allLayers())
+    {
+      if (layer->window != owner)
+      {
+        continue;
+      }
+      for (const DrawnImageState* drawn : drawingOrder(*layer))
+      {
+        renderImage(*this, *drawn, centerX, centerY);
+      }
+    }
+
     SDL_RenderPresent(renderer);
   }
 
-  void WindowState::onImageReleased(const ImageData*)
+  void WindowState::onImageReleased(const ImageData* image)
   {
-  }
-
-  void WindowState::onSourceReleased(const void*)
-  {
+    const auto found = textures.find(image);
+    if (found == textures.end())
+    {
+      return;
+    }
+    if (found->second != nullptr)
+    {
+      SDL_DestroyTexture(found->second);
+    }
+    textures.erase(found);
   }
 
   void processEvents()
@@ -953,6 +1017,8 @@ namespace Teller
     {
       Internal::closeWindow(*state_);
     }
+    // 層と入力は、消えたWindowのアドレスを持ち続けないよう切り離す
+    Internal::disconnectLayers(this);
     Internal::disconnectInputs(this);
     if (state_->videoInitialized)
     {
@@ -1007,7 +1073,7 @@ namespace Teller
       Internal::logError("SDL_CreateRenderer");
     }
     Internal::applyResizeMode(*state_);
-    Internal::addDrawListener(*state_);
+    Internal::addDrawTarget(*state_);
 
     // 設定値の大きさは直してあるので、ここで大きさは変わらない
     if (settings.minWidth > 0 || settings.minHeight > 0)

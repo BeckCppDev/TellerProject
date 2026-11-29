@@ -12,10 +12,11 @@ namespace Teller::Internal
   namespace
   {
     // グローバルなWindowの初期化から使われるため、関数内の静的変数にする
+    // グローバルのImageのデストラクタからも呼ばれるので、破棄順に左右されないよう解放しない
     std::vector<Transition*>& registry()
     {
-      static std::vector<Transition*> transitions;
-      return transitions;
+      static auto* transitions = new std::vector<Transition*>;
+      return *transitions;
     }
 
     // 時間の割合tを進んだ距離の割合に変える

@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include <string>
+#include <unordered_map>
 
 namespace Teller::Internal
 {
@@ -47,21 +48,24 @@ namespace Teller::Internal
     CloseBehavior closeBehavior = CloseBehavior::quit;
   };
 
-  // 描く内容の通り道の受け取り手として、背景を塗って画面に出す
-  // 通り道で届いた画像は描かない
-  struct WindowState final : DrawListener
+  // 開いている間はDrawTargetとして登録される
+  struct WindowState final : DrawTarget
   {
     WindowState();
 
-    void onFrame(std::span<const DrawMessage> messages) override;
+    void render() override;
     void onImageReleased(const ImageData* image) override;
-    void onSourceReleased(const void* source) override;
 
     WindowSettings settings;
     SDL_Window* handle = nullptr;
     SDL_Renderer* renderer = nullptr;
 
+    // このウインドウ用のGPU上の画像
+    // 最初に描くときに作る
+    std::unordered_map<const ImageData*, SDL_Texture*> textures;
+
     // キーをInputへ渡すときの送り元
+    // つないだ層を探すときにも使う
     const Window* owner = nullptr;
 
     // expandの間も値を保ち、scaleに戻したときに使う

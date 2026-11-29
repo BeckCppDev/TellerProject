@@ -66,7 +66,7 @@ namespace Teller::Internal
   {
     FontData(const void* source, std::filesystem::path writtenPath, std::filesystem::path sourceDirectory);
 
-    // 文字の絵の送り主にも使う
+    // フォントを指定したAsset
     const void* source;
 
     std::filesystem::path writtenPath;

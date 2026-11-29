@@ -2,7 +2,6 @@
 
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Asset/Font.hpp>
-#include <Teller/Asset/Image.hpp>
 #include <Teller/Asset/Sound.hpp>
 
 #include <memory>
@@ -20,40 +19,34 @@ namespace Teller
     };
   }
 
-  // 画像などのアセットをまとめて持つ
+  // フォントと音をまとめて持つ
   // 指定したアセットはこのインスタンスの破棄とともに全て消える
   // 鳴らすにはAudio::subscribe()で購読する
   class Asset
   {
   public:
-    // 定数初期化にして、別のcppのグローバル変数の初期化からもimage()を呼べるようにする
+    // 定数初期化にして、別のcppのグローバル変数の初期化からもfont()を呼べるようにする
     constexpr Asset() noexcept = default;
     virtual ~Asset();
 
     Asset(const Asset&) = delete;
     Asset& operator=(const Asset&) = delete;
 
-    // 画像を指定する
-    // ファイルはImage::load()か最初のImage::show()で読む
-    // 相対パスは実行ファイルの隣、image()を書いたcppの位置の順に探す
-    // 同じパスは同じ画像を指す
-    virtual Image image(AssetPath path);
-
     // フォントを指定する
     // ファイルはFont::load()か文の最初のshow()で読む
-    // パスの扱いはimage()と同じ
+    // 相対パスは実行ファイルの隣、font()を書いたcppの位置の順に探す
+    // 同じパスは同じフォントを指す
     virtual Font font(AssetPath path);
     virtual Font font(FontConfig config);
 
     // 音を指定する
     // ファイルはSound::load()か最初のSound::play()で読む
-    // パスの扱いはimage()と同じ
+    // パスの扱いはfont()と同じ
     virtual Sound audio(AssetPath path);
     virtual Sound audio(SoundConfig config);
 
-    // このAssetの画像へのshow()と音へのplay()を確定する
-    // 確定しなかったshow()は描かれず、play()は鳴らない
-    // Assetをまたいだ重なりは、先に呼んだものが奥になる
+    // このAssetの音へのplay()を確定する
+    // 確定しなかったplay()は鳴らない
     virtual void update();
 
   private:

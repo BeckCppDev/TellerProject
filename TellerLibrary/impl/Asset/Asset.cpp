@@ -3,7 +3,6 @@
 #include <Asset/AssetFiles.hpp>
 #include <Asset/FontData.hpp>
 #include <Audio/AudioBus.hpp>
-#include <Graphics/DrawBus.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -15,8 +14,7 @@ namespace Teller::Internal
 {
   struct AssetState
   {
-    // キーは、書かれたパスをimage()やfont()を書いたcppのフォルダで補ったもの
-    std::unordered_map<std::string, std::shared_ptr<ImageData>> images;
+    // キーは、書かれたパスをfont()やaudio()を書いたcppのフォルダで補ったもの
     std::unordered_map<std::string, std::shared_ptr<FontData>> fonts;
     std::unordered_map<std::string, std::shared_ptr<SoundData>> sounds;
   };
@@ -64,24 +62,6 @@ namespace Teller::Internal
       result.key = toUtf8(result.sourceDirectory / result.writtenPath);
       return result;
     }
-
-    bool loadImage(ImageData& image)
-    {
-      image.loadAttempted = true;
-      if (image.surface != nullptr)
-      {
-        return true;
-      }
-
-      const std::string resolved = resolveAssetPath(image.writtenPath, image.sourceDirectory);
-      image.surface = SDL_LoadPNG(resolved.c_str());
-      if (image.surface == nullptr)
-      {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: failed to load %s: %s", resolved.c_str(), SDL_GetError());
-        return false;
-      }
-      return true;
-    }
   }
 }
 
@@ -94,7 +74,6 @@ namespace Teller
 
   Asset::~Asset()
   {
-    Internal::notifySourceReleased(this);
     Internal::notifyAudioSourceReleased(this);
   }
 
@@ -106,22 +85,6 @@ namespace Teller
       state_.reset(new Internal::AssetState);
     }
     return *state_;
-  }
-
-  // グローバル変数の初期化で呼ばれるのでファイルには触らない
-  Image Asset::image(AssetPath path)
-  {
-    const Internal::WrittenPath written = Internal::toWrittenPath(path);
-
-    auto& images = state().images;
-    if (const auto found = images.find(written.key); found != images.end())
-    {
-      return Image(found->second);
-    }
-
-    const auto data = std::make_shared<Internal::ImageData>(this, written.writtenPath, written.sourceDirectory);
-    images.emplace(written.key, data);
-    return Image(data);
   }
 
   Font Asset::font(AssetPath path)
@@ -167,49 +130,6 @@ namespace Teller
 
   void Asset::update()
   {
-    Internal::commitDraw(this);
     Internal::commitPlay(this);
-  }
-
-  Image::Image(const std::shared_ptr<Internal::ImageData>& data)
-    : data_(data)
-  {
-  }
-
-  bool Image::load() const
-  {
-    const std::shared_ptr<Internal::ImageData> data = data_.lock();
-    if (data == nullptr)
-    {
-      return false;
-    }
-    return Internal::loadImage(*data);
-  }
-
-  void Image::show(Position position) const
-  {
-    const std::shared_ptr<Internal::ImageData> data = data_.lock();
-    if (data == nullptr)
-    {
-#ifndef NDEBUG
-      static bool warned = false;
-      if (!warned)
-      {
-        warned = true;
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: show() was called on an image that was not given by Asset::image() or whose Asset was destroyed");
-      }
-#endif
-      return;
-    }
-
-    // 毎周期読み直してログが溢れないよう、自動で読むのは初回だけにする
-    if (data->surface == nullptr)
-    {
-      if (data->loadAttempted || !Internal::loadImage(*data))
-      {
-        return;
-      }
-    }
-    Internal::publishDraw({ data, position.x(), position.y() });
   }
 }

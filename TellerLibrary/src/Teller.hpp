@@ -4,9 +4,10 @@
 #include <Teller/Asset/Asset.hpp>
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Asset/Font.hpp>
-#include <Teller/Asset/Image.hpp>
 #include <Teller/Asset/Sound.hpp>
 #include <Teller/Audio/Audio.hpp>
+#include <Teller/Graphics/Image.hpp>
+#include <Teller/Graphics/Layer.hpp>
 #include <Teller/Input/ButtonState.hpp>
 #include <Teller/Input/Input.hpp>
 #include <Teller/Input/Keyboard.hpp>

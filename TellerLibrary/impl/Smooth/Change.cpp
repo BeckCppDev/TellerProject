@@ -6,20 +6,31 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
+#include <utility>
 
 namespace Teller
 {
-  Change::Change(Internal::Transition& transition, double target) noexcept
-    : transition_(&transition)
+  Change::Change(Internal::Transition& transition, double target)
+    : transitions_{ &transition }
+    , target_(target)
+  {
+  }
+
+  Change::Change(std::vector<Internal::Transition*> transitions, double target)
+    : transitions_(std::move(transitions))
     , target_(target)
   {
   }
 
   Change::~Change()
   {
-    if (!smoothed_)
+    if (smoothed_)
     {
-      transition_->setNow(target_);
+      return;
+    }
+    for (Internal::Transition* transition : transitions_)
+    {
+      transition->setNow(target_);
     }
   }
 
@@ -56,7 +67,11 @@ namespace Teller
       return;
     }
 
-    transition_->smooth(target_, time, easing);
+    // それぞれの今の値から向かう
+    for (Internal::Transition* transition : transitions_)
+    {
+      transition->smooth(target_, time, easing);
+    }
   }
 
   void Change::smooth(Seconds time, int easingId)

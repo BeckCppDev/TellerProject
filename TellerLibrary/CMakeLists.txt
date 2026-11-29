@@ -10,9 +10,10 @@ target_sources(TellerLibrary
       src/Teller/Asset/Asset.hpp
       src/Teller/Asset/AssetPath.hpp
       src/Teller/Asset/Font.hpp
-      src/Teller/Asset/Image.hpp
       src/Teller/Asset/Sound.hpp
       src/Teller/Audio/Audio.hpp
+      src/Teller/Graphics/Image.hpp
+      src/Teller/Graphics/Layer.hpp
       src/Teller/Input/ButtonState.hpp
       src/Teller/Input/Input.hpp
       src/Teller/Input/Keyboard.hpp
@@ -48,6 +49,10 @@ target_sources(TellerLibrary
     impl/Audio/Sound.cpp
     impl/Graphics/DrawBus.cpp
     impl/Graphics/DrawBus.hpp
+    impl/Graphics/Image.cpp
+    impl/Graphics/ImageState.hpp
+    impl/Graphics/Layer.cpp
+    impl/Graphics/LayerState.hpp
     impl/Input/Input.cpp
     impl/Input/InputBus.hpp
     impl/Input/InputState.hpp

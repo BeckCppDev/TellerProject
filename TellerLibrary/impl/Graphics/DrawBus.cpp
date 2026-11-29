@@ -1,8 +1,5 @@
 #include <Graphics/DrawBus.hpp>
 
-#include <algorithm>
-#include <iterator>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -10,112 +7,49 @@ namespace Teller::Internal
 {
   namespace
   {
-    struct Bus
+    // グローバルの画像とWindowのデストラクタから呼ばれるので、破棄順に左右されないよう解放しない
+    std::vector<DrawTarget*>& targets()
     {
-      std::vector<DrawListener*> listeners;
-      std::vector<DrawMessage> pending;
-      std::vector<DrawMessage> committed;
-      std::unordered_set<const void*> subscribedSources;
-    };
-
-    // グローバルのAssetとWindowのデストラクタから呼ばれるので、破棄順に左右されないよう解放しない
-    Bus& bus()
-    {
-      static Bus* instance = new Bus;
+      static auto* instance = new std::vector<DrawTarget*>;
       return *instance;
     }
-
-#ifndef NDEBUG
-    void warnIfNeverSubscribed(const Bus& state)
-    {
-      static bool warned = false;
-      if (warned)
-      {
-        return;
-      }
-      for (const DrawMessage& message : state.committed)
-      {
-        if (!state.subscribedSources.contains(message.image->source))
-        {
-          warned = true;
-          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: show() has no effect because no Window has subscribed to its Asset");
-          return;
-        }
-      }
-    }
-#endif
   }
 
-  ImageData::ImageData(const void* source, std::filesystem::path writtenPath, std::filesystem::path sourceDirectory)
-    : source(source)
-    , writtenPath(std::move(writtenPath))
+  ImageData::ImageData(std::filesystem::path writtenPath, std::filesystem::path sourceDirectory)
+    : writtenPath(std::move(writtenPath))
     , sourceDirectory(std::move(sourceDirectory))
   {
   }
 
   ImageData::~ImageData()
   {
-    for (DrawListener* listener : bus().listeners)
+    // 各WindowのGPU上の画像を先に消させる
+    for (DrawTarget* target : targets())
     {
-      listener->onImageReleased(this);
+      target->onImageReleased(this);
     }
     SDL_DestroySurface(surface);
   }
 
-  void addDrawListener(DrawListener& listener)
+  void addDrawTarget(DrawTarget& target)
   {
-    bus().listeners.push_back(&listener);
+    targets().push_back(&target);
   }
 
-  void removeDrawListener(DrawListener& listener)
+  void removeDrawTarget(DrawTarget& target)
   {
-    std::erase(bus().listeners, &listener);
-  }
-
-  void publishDraw(DrawMessage message)
-  {
-    bus().pending.push_back(std::move(message));
-  }
-
-  void commitDraw(const void* source)
-  {
-    Bus& state = bus();
-    const auto isFromSource = [source](const DrawMessage& message)
-    {
-      return message.image->source == source;
-    };
-    std::ranges::copy_if(state.pending, std::back_inserter(state.committed), isFromSource);
-    std::erase_if(state.pending, isFromSource);
+    std::erase(targets(), &target);
   }
 
   void deliverDraw()
   {
-    Bus& state = bus();
-
-#ifndef NDEBUG
-    warnIfNeverSubscribed(state);
-#endif
-
-    for (DrawListener* listener : state.listeners)
+    for (DrawTarget* target : targets())
     {
-      listener->onFrame(state.committed);
+      target->render();
     }
-    state.committed.clear();
-    state.pending.clear();
   }
 
-  void noteSubscribed(const void* source)
+  void publishDraw(DrawMessage)
   {
-    bus().subscribedSources.insert(source);
-  }
-
-  void notifySourceReleased(const void* source)
-  {
-    Bus& state = bus();
-    state.subscribedSources.erase(source);
-    for (DrawListener* listener : state.listeners)
-    {
-      listener->onSourceReleased(source);
-    }
   }
 }
