@@ -53,7 +53,8 @@ namespace Teller::Internal
   {
     WindowState();
 
-    void render() override;
+    void render(double alpha) override;
+    void rememberValues() override;
     void onImageReleased(const ImageData* image) override;
 
     WindowSettings settings;
@@ -71,6 +72,12 @@ namespace Teller::Internal
     // expandの間も値を保ち、scaleに戻したときに使う
     int gameWidth = 0;
     int gameHeight = 0;
+
+    // 前の処理の周期の終わりの値で、開いた周期の間はない
+    bool hasPrevious = false;
+    int previousGameWidth = 0;
+    int previousGameHeight = 0;
+    Color previousBackgroundColor = Color::black;
 
     bool videoInitialized = false;
 

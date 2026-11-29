@@ -9,9 +9,11 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <string>
 
 namespace Teller::Internal
@@ -79,6 +81,30 @@ namespace Teller::Internal
         SDL_DelayPrecise(targetNs - now);
       }
     }
+
+    // 描画の周期のframe回目を描く時刻
+    Uint64 displayTimeNs(int displayFps, std::uint64_t frame)
+    {
+      return pacing.baseNs + frame * SDL_NS_PER_SECOND / static_cast<Uint64>(displayFps);
+    }
+
+    // 処理の周期のtick回目の間に入る描画の周期ごとに描く
+    // 描画の周期の方が遅いと1回も描かないことがある
+    void renderDisplayFrames(int logicFps, int displayFps, std::uint64_t tick)
+    {
+      const std::uint64_t first = firstDisplayFrame(logicFps, displayFps, tick);
+      const std::uint64_t end = firstDisplayFrame(logicFps, displayFps, tick + 1);
+      for (std::uint64_t frame = first; frame < end; ++frame)
+      {
+        // 次に描く時刻も過ぎていれば飛ばす
+        if (frame + 1 < end && displayTimeNs(displayFps, frame + 1) <= SDL_GetTicksNS())
+        {
+          continue;
+        }
+        waitUntil(displayTimeNs(displayFps, frame));
+        deliverDraw(displayAlpha(logicFps, displayFps, tick, frame));
+      }
+    }
   }
 
   int clockFps()
@@ -108,6 +134,30 @@ namespace Teller::Internal
   void requestQuit()
   {
     clockState.running = false;
+  }
+
+  // frame / displayFps >= logicTick / logicFpsとなる最小のframe
+  std::uint64_t firstDisplayFrame(int logicFps, int displayFps, std::uint64_t logicTick)
+  {
+    const auto logic = static_cast<std::uint64_t>(logicFps);
+    const auto display = static_cast<std::uint64_t>(displayFps);
+    return (logicTick * display + logic - 1) / logic;
+  }
+
+  double displayAlpha(int logicFps, int displayFps, std::uint64_t logicTick, std::uint64_t displayFrame)
+  {
+    // 1/lcm秒を1目盛りとすると、どちらの周期の始まりも整数になる
+    const auto logic = static_cast<std::int64_t>(logicFps);
+    const auto display = static_cast<std::int64_t>(displayFps);
+    const std::int64_t lcm = std::lcm(logic, display);
+    const std::int64_t ticksPerLogic = lcm / logic;
+    const std::int64_t ticksPerDisplay = lcm / display;
+    const std::int64_t sinceLogicStart = static_cast<std::int64_t>(displayFrame) * ticksPerDisplay - static_cast<std::int64_t>(logicTick) * ticksPerLogic;
+
+    // 処理の周期の最後の目盛りで1になるよう1目盛り足す
+    // 外挿はしないので1を超えない
+    const double alpha = static_cast<double>(sinceLogicStart + 1) / static_cast<double>(ticksPerLogic);
+    return std::clamp(alpha, 0.0, 1.0);
   }
 }
 
@@ -159,9 +209,6 @@ namespace Teller
 
   void LoopCtrl::update()
   {
-    // 待つ前に描き、処理の直後に画面へ出す
-    Internal::deliverDraw();
-
     // 1周期分の音を作って出力機器へ送る
     // 長さは実時間ではなくlogicのfpsで決まるので、作る音は決定的になる
     Internal::deliverAudio();
@@ -179,6 +226,8 @@ namespace Teller
     // 周期の端数による誤差がたまらないよう、基準の時刻からn回目の時刻を求める
     const auto fps = static_cast<Uint64>(logic_);
     const Uint64 periodNs = SDL_NS_PER_SECOND / fps;
+    // 基準の時刻から何回目の処理の周期か
+    const std::uint64_t tick = pacing.ticksSinceBase;
     ++pacing.ticksSinceBase;
     Uint64 targetNs = pacing.baseNs + pacing.ticksSinceBase * SDL_NS_PER_SECOND / fps;
 
@@ -188,9 +237,20 @@ namespace Teller
       pacing.baseNs = now;
       pacing.ticksSinceBase = 0;
       targetNs = now;
+
+      // 描く時刻も過ぎているので今の値で1回だけ描く
+      Internal::deliverDraw(1.0);
+    }
+    else
+    {
+      Internal::renderDisplayFrames(logic_, display_, tick);
     }
 
     Internal::waitUntil(targetNs);
+
+    // 値が次の周期に進む前に覚える
+    Internal::rememberDrawn();
+
     Internal::advanceTransitions();
     ++Internal::clockState.frames;
     Internal::processEvents();

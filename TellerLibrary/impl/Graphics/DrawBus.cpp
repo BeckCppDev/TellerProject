@@ -1,4 +1,5 @@
 #include <Graphics/DrawBus.hpp>
+#include <Graphics/LayerState.hpp>
 
 #include <utility>
 #include <vector>
@@ -41,11 +42,20 @@ namespace Teller::Internal
     std::erase(targets(), &target);
   }
 
-  void deliverDraw()
+  void deliverDraw(double alpha)
   {
     for (DrawTarget* target : targets())
     {
-      target->render();
+      target->render(alpha);
+    }
+  }
+
+  void rememberDrawn()
+  {
+    rememberLayerLooks();
+    for (DrawTarget* target : targets())
+    {
+      target->rememberValues();
     }
   }
 

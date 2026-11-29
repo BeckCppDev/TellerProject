@@ -19,6 +19,17 @@ namespace Teller::Internal
   // コピーしたImageと共有する
   using ImageFrames = std::vector<std::shared_ptr<ImageData>>;
 
+  // 描くときに補間する値
+  struct ImageLook
+  {
+    double x;
+    double y;
+    double scaleX;
+    double scaleY;
+    double rotation;
+    double opacity;
+  };
+
   // draw()で出したもの1つ
   struct DrawnImageState
   {
@@ -53,6 +64,10 @@ namespace Teller::Internal
 
     // framesの添え字
     int frame = 0;
+
+    // 前の処理の周期の終わりの値で、draw()した周期の間はない
+    bool hasPrevious = false;
+    ImageLook previous{};
 
     // 上の値を参照するので、値より後に並べる
     Transition xTransition;
@@ -96,7 +111,12 @@ namespace Teller::Internal
   };
   AnchorRatio anchorRatio(Anchor anchor);
 
-  // 回す前の箱の大きさで、拡大率が0未満のときは0
-  double scaledWidth(const DrawnImageState& drawn);
-  double scaledHeight(const DrawnImageState& drawn);
+  ImageLook currentLook(const DrawnImageState& drawn);
+
+  // alphaはDrawTarget::render()と同じ
+  ImageLook lookAt(const DrawnImageState& drawn, double alpha);
+
+  // lookの拡大率での回す前の箱の大きさで、拡大率が0未満のときは0
+  double scaledWidth(const DrawnImageState& drawn, const ImageLook& look);
+  double scaledHeight(const DrawnImageState& drawn, const ImageLook& look);
 }

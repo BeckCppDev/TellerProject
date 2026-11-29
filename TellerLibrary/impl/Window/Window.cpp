@@ -471,9 +471,8 @@ namespace Teller::Internal
       if (state.settings.resizeMode == Resize::scale)
       {
         // ゲーム画面の座標のまま描くと、SDL3が拡大と黒い帯の処理を行う
-        // ドット絵の点をそろえるため整数倍に限る
-        // ゲーム画面より小さいウインドウでは1倍のまま端が切れる
-        if (!SDL_SetRenderLogicalPresentation(state.renderer, state.gameWidth, state.gameHeight, SDL_LOGICAL_PRESENTATION_INTEGER_SCALE))
+        // 縦横比を保ってウインドウに収まる最大の大きさにし、整数倍に限らない
+        if (!SDL_SetRenderLogicalPresentation(state.renderer, state.gameWidth, state.gameHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX))
         {
           logError("SDL_SetRenderLogicalPresentation");
         }
@@ -788,40 +787,38 @@ namespace Teller::Internal
     }
 
     // centerXとcenterYは画面の中央のSDL3の座標
-    void renderImage(WindowState& state, const DrawnImageState& drawn, double centerX, double centerY)
+    // image.lookにない値はimage.drawnの今の値で描く
+    void renderImage(WindowState& state, const ImageToRender& image, double centerX, double centerY)
     {
+      const DrawnImageState& drawn = *image.drawn;
+      const ImageLook& look = image.look;
       if (!drawn.visible)
       {
         return;
       }
-      const ImageData& image = currentFrame(drawn);
-      SDL_Texture* texture = textureOf(state, image);
+      SDL_Texture* texture = textureOf(state, currentFrame(drawn));
       if (texture == nullptr)
       {
         return;
       }
 
       const AnchorRatio ratio = anchorRatio(drawn.anchor);
-      const double width = scaledWidth(drawn);
-      const double height = scaledHeight(drawn);
-      const double anchorX = centerX + drawn.x;
-      const double anchorY = centerY - drawn.y;
-      const double unsnappedLeft = anchorX - ratio.x * width;
-      const double unsnappedTop = anchorY - ratio.y * height;
 
-      // 辺ごとに整数のピクセルにそろえる
-      const double left = snapToPixel(unsnappedLeft);
-      const double top = snapToPixel(unsnappedTop);
-      const double right = snapToPixel(unsnappedLeft + width);
-      const double bottom = snapToPixel(unsnappedTop + height);
-      if (right <= left || bottom <= top)
+      // 半端な大きさの画像が動くたびに1px伸び縮みしないよう、大きさは位置と別にそろえる
+      const double width = snapToPixel(scaledWidth(drawn, look));
+      const double height = snapToPixel(scaledHeight(drawn, look));
+      if (width <= 0.0 || height <= 0.0)
       {
         return;
       }
-      const SDL_FRect destination{ static_cast<float>(left), static_cast<float>(top), static_cast<float>(right - left), static_cast<float>(bottom - top) };
+
+      // 左上を整数のピクセルにそろえる
+      const double left = snapToPixel(centerX + look.x - ratio.x * width);
+      const double top = snapToPixel(centerY - look.y - ratio.y * height);
+      const SDL_FRect destination{ static_cast<float>(left), static_cast<float>(top), static_cast<float>(width), static_cast<float>(height) };
 
       // destinationの左上から測る
-      const SDL_FPoint pivot{ static_cast<float>(ratio.x * (right - left)), static_cast<float>(ratio.y * (bottom - top)) };
+      const SDL_FPoint pivot{ static_cast<float>(ratio.x * width), static_cast<float>(ratio.y * height) };
 
       // SDL3の反転はdestinationを動かさない
       int flip = SDL_FLIP_NONE;
@@ -835,11 +832,11 @@ namespace Teller::Internal
       }
 
       // テクスチャは出したもの全てで共有するので、描くたびに入れ直す
-      const double opacity = std::clamp(drawn.opacity, 0.0, 100.0);
+      const double opacity = std::clamp(look.opacity, 0.0, 100.0);
       SDL_SetTextureAlphaModFloat(texture, static_cast<float>(opacity / 100.0));
 
       // SDL3の角度も度で時計回りが正
-      SDL_RenderTextureRotated(state.renderer, texture, nullptr, &destination, drawn.rotation, &pivot, static_cast<SDL_FlipMode>(flip));
+      SDL_RenderTextureRotated(state.renderer, texture, nullptr, &destination, look.rotation, &pivot, static_cast<SDL_FlipMode>(flip));
     }
 
     WindowState* findState(SDL_WindowID id)
@@ -882,26 +879,42 @@ namespace Teller::Internal
   {
   }
 
-  void WindowState::render()
+  void WindowState::render(double alpha)
   {
     if (renderer == nullptr)
     {
       return;
     }
 
+    int screenWidth = gameWidth;
+    int screenHeight = gameHeight;
+    Color background = settings.backgroundColor;
+    if (hasPrevious)
+    {
+      screenWidth = static_cast<int>(std::lround(interpolate(previousGameWidth, gameWidth, alpha)));
+      screenHeight = static_cast<int>(std::lround(interpolate(previousGameHeight, gameHeight, alpha)));
+      const double rgb = mixColor(static_cast<double>(ColorAccess::toRgb(previousBackgroundColor)), static_cast<double>(ColorAccess::toRgb(background)), alpha);
+      background = ColorAccess::fromRgb(static_cast<std::uint32_t>(rgb));
+    }
+
+    if (settings.resizeMode == Resize::scale)
+    {
+      // 補間した大きさで拡大させる
+      if (!SDL_SetRenderLogicalPresentation(renderer, screenWidth, screenHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX))
+      {
+        logError("SDL_SetRenderLogicalPresentation");
+      }
+    }
+    else
+    {
+      // expandは見える範囲が変わるので、今の大きさを使う
+      SDL_GetCurrentRenderOutputSize(renderer, &screenWidth, &screenHeight);
+    }
+
     // 黒い帯の部分も含めて塗る
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
 
-    // expandは見える範囲が変わるので、今の大きさを使う
-    int screenWidth = gameWidth;
-    int screenHeight = gameHeight;
-    if (settings.resizeMode == Resize::expand)
-    {
-      SDL_GetCurrentRenderOutputSize(renderer, &screenWidth, &screenHeight);
-    }
-
-    const Color& background = settings.backgroundColor;
     SDL_SetRenderDrawColor(renderer, background.r(), background.g(), background.b(), SDL_ALPHA_OPAQUE);
     const SDL_FRect screen{ 0.0f, 0.0f, static_cast<float>(screenWidth), static_cast<float>(screenHeight) };
     SDL_RenderFillRect(renderer, &screen);
@@ -915,13 +928,21 @@ namespace Teller::Internal
       {
         continue;
       }
-      for (const DrawnImageState* drawn : drawingOrder(*layer))
+      for (const ImageToRender& image : drawingOrder(*layer, alpha))
       {
-        renderImage(*this, *drawn, centerX, centerY);
+        renderImage(*this, image, centerX, centerY);
       }
     }
 
     SDL_RenderPresent(renderer);
+  }
+
+  void WindowState::rememberValues()
+  {
+    previousGameWidth = gameWidth;
+    previousGameHeight = gameHeight;
+    previousBackgroundColor = settings.backgroundColor;
+    hasPrevious = true;
   }
 
   void WindowState::onImageReleased(const ImageData* image)
@@ -1117,6 +1138,9 @@ namespace Teller
       Internal::logError("SDL_CreateRenderer");
     }
     Internal::applyResizeMode(*state_);
+
+    // 閉じる前の値との間を補間しない
+    state_->hasPrevious = false;
     Internal::addDrawTarget(*state_);
 
     // 設定値の大きさは直してあるので、ここで大きさは変わらない

@@ -30,8 +30,19 @@ namespace Teller::Internal
   // 作った順
   const std::vector<LayerState*>& allLayers();
 
+  // 描く画像と補間した値
+  struct ImageToRender
+  {
+    const DrawnImageState* drawn;
+    ImageLook look;
+  };
+
   // 奥から手前の順
-  std::vector<const DrawnImageState*> drawingOrder(const LayerState& layer);
+  // Order::byYも補間した値で並べる
+  std::vector<ImageToRender> drawingOrder(const LayerState& layer, double alpha);
+
+  // 全ての層の画像の今の値を、補間の前の値として覚える
+  void rememberLayerLooks();
 
   // Windowが消える前に、つないだ全ての層を切り離す
   void disconnectLayers(const Window* window);

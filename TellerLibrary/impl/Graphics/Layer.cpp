@@ -17,9 +17,9 @@ namespace Teller::Internal
 
     // Order::byYで比べる中央下の点のy
     // 回し続けている画像の重なる順が入れ替わり続けないよう、回転は含めない
-    double bottomOf(const DrawnImageState& drawn)
+    double bottomOf(const ImageToRender& image)
     {
-      return drawn.y - (1.0 - anchorRatio(drawn.anchor).y) * scaledHeight(drawn);
+      return image.look.y - (1.0 - anchorRatio(image.drawn->anchor).y) * scaledHeight(*image.drawn, image.look);
     }
   }
 
@@ -39,9 +39,15 @@ namespace Teller::Internal
     return layers();
   }
 
-  std::vector<const DrawnImageState*> drawingOrder(const LayerState& layer)
+  std::vector<ImageToRender> drawingOrder(const LayerState& layer, double alpha)
   {
-    std::vector<const DrawnImageState*> order(layer.drawn.begin(), layer.drawn.end());
+    // 描く値は並べ替える前に1回だけ求める
+    std::vector<ImageToRender> order;
+    order.reserve(layer.drawn.size());
+    for (const DrawnImageState* drawn : layer.drawn)
+    {
+      order.push_back({ .drawn = drawn, .look = lookAt(*drawn, alpha) });
+    }
 
     if (layer.order == Order::byDraw)
     {
@@ -50,17 +56,29 @@ namespace Teller::Internal
 
     // yが大きいものから描き、yが同じならdraw()を呼んだ順に描く
     // 通しの番号は重ならないので、並びは毎回同じになる
-    std::ranges::sort(order, [](const DrawnImageState* a, const DrawnImageState* b)
+    std::ranges::sort(order, [](const ImageToRender& a, const ImageToRender& b)
     {
-      const double aBottom = bottomOf(*a);
-      const double bBottom = bottomOf(*b);
+      const double aBottom = bottomOf(a);
+      const double bBottom = bottomOf(b);
       if (aBottom != bBottom)
       {
         return aBottom > bBottom;
       }
-      return a->sequence < b->sequence;
+      return a.drawn->sequence < b.drawn->sequence;
     });
     return order;
+  }
+
+  void rememberLayerLooks()
+  {
+    for (LayerState* layer : layers())
+    {
+      for (DrawnImageState* drawn : layer->drawn)
+      {
+        drawn->previous = currentLook(*drawn);
+        drawn->hasPrevious = true;
+      }
+    }
   }
 
   void disconnectLayers(const Window* window)

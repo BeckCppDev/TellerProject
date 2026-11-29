@@ -402,14 +402,44 @@ namespace Teller::Internal
     }
   }
 
-  double scaledWidth(const DrawnImageState& drawn)
+  ImageLook currentLook(const DrawnImageState& drawn)
   {
-    return static_cast<double>(currentFrame(drawn).surface->w) * (std::max)(drawn.scaleX, 0.0) / 100.0;
+    return {
+      .x = drawn.x,
+      .y = drawn.y,
+      .scaleX = drawn.scaleX,
+      .scaleY = drawn.scaleY,
+      .rotation = drawn.rotation,
+      .opacity = drawn.opacity,
+    };
   }
 
-  double scaledHeight(const DrawnImageState& drawn)
+  ImageLook lookAt(const DrawnImageState& drawn, double alpha)
   {
-    return static_cast<double>(currentFrame(drawn).surface->h) * (std::max)(drawn.scaleY, 0.0) / 100.0;
+    const ImageLook now = currentLook(drawn);
+    if (!drawn.hasPrevious)
+    {
+      return now;
+    }
+    const ImageLook& previous = drawn.previous;
+    return {
+      .x = interpolate(previous.x, now.x, alpha),
+      .y = interpolate(previous.y, now.y, alpha),
+      .scaleX = interpolate(previous.scaleX, now.scaleX, alpha),
+      .scaleY = interpolate(previous.scaleY, now.scaleY, alpha),
+      .rotation = interpolateAngle(previous.rotation, now.rotation, alpha),
+      .opacity = interpolate(previous.opacity, now.opacity, alpha),
+    };
+  }
+
+  double scaledWidth(const DrawnImageState& drawn, const ImageLook& look)
+  {
+    return static_cast<double>(currentFrame(drawn).surface->w) * (std::max)(look.scaleX, 0.0) / 100.0;
+  }
+
+  double scaledHeight(const DrawnImageState& drawn, const ImageLook& look)
+  {
+    return static_cast<double>(currentFrame(drawn).surface->h) * (std::max)(look.scaleY, 0.0) / 100.0;
   }
 }
 

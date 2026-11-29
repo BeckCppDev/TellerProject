@@ -21,4 +21,12 @@ namespace Teller::Internal
 
   // LoopCtrl::quit()と同じく終了を予約する
   void requestQuit();
+
+  // 処理の周期のlogicTick回目の間に描く、最初の描画の周期の番号
+  // どちらの周期も基準の時刻から0で数える
+  [[nodiscard]] std::uint64_t firstDisplayFrame(int logicFps, int displayFps, std::uint64_t logicTick);
+
+  // 処理の周期のlogicTick回目の間に、描画の周期のdisplayFrame回目を描くときの補間の割合
+  // 割り切れない組み合わせでも均等に並ぶ
+  [[nodiscard]] double displayAlpha(int logicFps, int displayFps, std::uint64_t logicTick, std::uint64_t displayFrame);
 }
