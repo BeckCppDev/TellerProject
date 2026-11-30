@@ -132,6 +132,11 @@ namespace Teller::Internal
     running_ = false;
   }
 
+  double Transition::destination() const
+  {
+    return running_ ? to_ : handlers_.read();
+  }
+
   void Transition::advance()
   {
     if (!running_)

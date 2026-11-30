@@ -90,6 +90,14 @@ namespace Teller
     [[nodiscard]] virtual Anchor getAnchor() const;
     virtual void setAnchor(Anchor anchor);
 
+    // trueなら、文がゲーム画面の左右の端で見切れないよう折り返す
+    // 幅は文の位置(Text::setX()の行き先)と寄せ方から決める
+    // 寄せ方が左なら右の端まで、右なら左の端まで、中央なら近い方の端までの距離の2倍
+    // 英語などは空白で、日本語は文字と文字の間で折り返し、読点や閉じ括弧などは行の先頭に置かない
+    // 最初はfalse
+    [[nodiscard]] virtual bool isWrap() const;
+    virtual void setWrap(bool wrap);
+
   private:
     friend class Text;
 

@@ -317,21 +317,38 @@ namespace Teller::Internal
     rememberFontLooks();
     for (TextState* text : texts())
     {
+      const std::shared_ptr<FontState> font = text->fontState.lock();
       for (const auto& [id, drawn] : text->drawn)
       {
         drawn->previousX = drawn->x;
         drawn->previousY = drawn->y;
+        if (font != nullptr)
+        {
+          drawn->previousWrapWidth = wrapWidthOf(*drawn, *font);
+        }
         drawn->hasPrevious = true;
       }
 
       // 次の周期の補間で前の並べ方になる、今の設定の分だけ残す
-      if (const std::shared_ptr<FontState> font = text->fontState.lock())
+      if (font != nullptr)
       {
         const FontLook look = currentLook(*font);
         std::erase_if(text->layouts, [&look](const std::unique_ptr<TextLayoutEntry>& entry)
         {
           return entry->look != look;
         });
+
+        // 折り返す幅ごとの並べ方も、出しているものが使っている幅の分だけ残す
+        for (const std::unique_ptr<TextLayoutEntry>& entry : text->layouts)
+        {
+          std::erase_if(entry->layouts, [text](const auto& layout)
+          {
+            return std::ranges::none_of(text->drawn, [&layout](const auto& drawn)
+            {
+              return drawn.second->previousWrapWidth == layout.first;
+            });
+          });
+        }
       }
     }
     // 捨てた並べ方だけが使っていた文字の絵も捨てる

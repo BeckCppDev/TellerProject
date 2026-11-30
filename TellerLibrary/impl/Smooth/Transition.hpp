@@ -42,6 +42,9 @@ namespace Teller::Internal
     // 値はその時点のまま残る
     void cancel();
 
+    // .smooth()で動かしている間は行き先の値、それ以外は今の値を返す
+    [[nodiscard]] double destination() const;
+
     // 1周期分進める
     void advance();
 

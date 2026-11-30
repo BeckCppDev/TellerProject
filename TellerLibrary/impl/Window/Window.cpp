@@ -1029,6 +1029,25 @@ namespace Teller::Internal
       }
     }
   }
+
+  int wrapScreenWidth(const Window& window)
+  {
+    const WindowState& state = WindowAccess::stateOf(window);
+    if (state.settings.resizeMode == Resize::scale)
+    {
+      return static_cast<int>(state.screenWidthTransition.destination());
+    }
+
+    // render()と同じく今の描き先の大きさを読む
+    int width = 0;
+    int height = 0;
+    if (state.renderer != nullptr && SDL_GetCurrentRenderOutputSize(state.renderer, &width, &height))
+    {
+      return width;
+    }
+    // 開く前は描かないので、開いたときの大きさになる設定値で代える
+    return state.settings.width;
+  }
 }
 
 namespace Teller

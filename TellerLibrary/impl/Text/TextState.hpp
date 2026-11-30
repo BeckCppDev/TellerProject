@@ -74,8 +74,11 @@ namespace Teller::Internal
     FontLook look;
     TextScript script;
 
+    // 折り返す幅ごとの並べ方で、キーに値がないものは折り返さない並べ方
+    // 同じ幅になる出したものどうしで共有する
+    // 描く途中で足しても前の要素の場所が変わらないよう、std::mapで持つ
     // フォントを読み込むまでは作らない
-    std::optional<TextLayout> layout;
+    std::map<std::optional<int>, TextLayout> layouts;
   };
 
   // draw()で出した文1つ
@@ -101,6 +104,9 @@ namespace Teller::Internal
     bool hasPrevious = false;
     double previousX = 0.0;
     double previousY = 0.0;
+
+    // 前の処理の周期の終わりの折り返す幅で、値がないのは折り返さないこと
+    std::optional<int> previousWrapWidth;
 
     // 文字送り
     // 出した文字の数
@@ -162,9 +168,15 @@ namespace Teller::Internal
   // lookのフォントの設定で読んだ文字列を返す
   const TextScript& scriptFor(const TextState& text, const FontLook& look);
 
-  // lookのフォントの設定での並べ方を返す
+  // lookのフォントの設定と折り返す幅での並べ方を返す
+  // wrapWidthに値がなければ折り返さない
   // フォントを読み込んでいないときはnullptr
-  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look);
+  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, std::optional<int> wrapWidth);
+
+  // 出したもの1つの今の折り返す幅
+  // Font::setWrap(true)のときだけ値があり、setX()の行き先と寄せ方とゲーム画面の幅から求める
+  // 位置が画面の外なら0になり、1行に1文字ずつ並ぶ
+  std::optional<int> wrapWidthOf(const DrawnTextState& drawn, const FontState& font);
 
   // 描くときの、補間した値
   struct TextLook

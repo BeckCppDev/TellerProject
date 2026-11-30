@@ -139,6 +139,9 @@ namespace Teller::Internal
     bool strikethrough = false;
     Anchor anchor = Anchor::center;
 
+    // 折り返す幅は出した文ごとに位置で変わるので、FontLookに入れない
+    bool wrap = false;
+
     // 前の処理の周期の終わりの値で、最初のloop.update()の前はない
     bool hasPrevious = false;
     FontLook previous{};

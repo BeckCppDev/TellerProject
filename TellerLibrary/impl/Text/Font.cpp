@@ -449,4 +449,14 @@ namespace Teller
   {
     state_->anchor = anchor;
   }
+
+  bool Font::isWrap() const
+  {
+    return state_->wrap;
+  }
+
+  void Font::setWrap(bool wrap)
+  {
+    state_->wrap = wrap;
+  }
 }

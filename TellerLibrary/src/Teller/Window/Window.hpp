@@ -40,6 +40,7 @@ namespace Teller
   namespace Internal
   {
     struct WindowState;
+    struct WindowAccess;
   }
 
   // open()を呼ぶまで画面に出ない
@@ -180,6 +181,8 @@ namespace Teller
     virtual void setCloseBehavior(CloseBehavior behavior);
 
   private:
+    friend struct Internal::WindowAccess;
+
     std::unique_ptr<Internal::WindowState> state_;
   };
 }

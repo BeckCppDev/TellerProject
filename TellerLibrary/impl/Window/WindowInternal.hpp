@@ -100,6 +100,20 @@ namespace Teller::Internal
     Transition ignoredTransition;
   };
 
+  // Windowの中身をライブラリの内部から読む
+  struct WindowAccess
+  {
+    [[nodiscard]] static const WindowState& stateOf(const Window& window)
+    {
+      return *window.state_;
+    }
+  };
+
   // LoopCtrl::update()だけが呼ぶ
   void processEvents();
+
+  // 文を折り返すときの、ゲーム画面の左端から右端までの幅
+  // scaleでは、setScreenWidth()を.smooth()で変えている間も行き先の幅を返す
+  // expandでは、ウインドウに今見えている範囲の幅を返す
+  [[nodiscard]] int wrapScreenWidth(const Window& window);
 }

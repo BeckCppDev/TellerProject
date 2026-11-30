@@ -1,13 +1,20 @@
 #include <Graphics/ImageState.hpp>
+#include <Graphics/LayerState.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Text/TextState.hpp>
 #include <Units/ColorAccess.hpp>
+#include <Window/WindowInternal.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <numbers>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -58,26 +65,211 @@ namespace Teller::Internal
       return style;
     }
 
+    GlyphStyle glyphStyleOf(const FontLook& look, const TextStyle& textStyle)
+    {
+      GlyphStyle style;
+      style.antialias = look.antialias;
+      style.bold = textStyle.bold;
+      style.italic = textStyle.italic;
+      return style;
+    }
+
+    // 折り返した所では描かず、幅も取らない空白
+    bool isSpace(char32_t letter)
+    {
+      return letter == U' ' || letter == U'　';
+    }
+
+    // 日本語などの、空白がなくても文字と文字の間で折り返せる文字
+    // かな、漢字、全角の記号と英数字、半角のカタカナが入る
+    bool breaksBetweenLetters(char32_t letter)
+    {
+      return (letter >= 0x2E80 && letter <= 0x9FFF)
+        || (letter >= 0xF900 && letter <= 0xFAFF)
+        || (letter >= 0xFE30 && letter <= 0xFE4F)
+        || (letter >= 0xFF00 && letter <= 0xFFEF)
+        || (letter >= 0x20000 && letter <= 0x3FFFF);
+    }
+
+    // 行の先頭に置かず、はみ出しても前の行に残す文字
+    bool staysOnPreviousLine(char32_t letter)
+    {
+      constexpr std::u32string_view letters = U"、。，．）」』】〕〉》］｝！？：；…‥ー・ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.!?)]}:;";
+      return letters.find(letter) != std::u32string_view::npos;
+    }
+
+    struct LetterWidth
+    {
+      // 前の文字と同じ行に並んだときのカーニングで、行の先頭では足さない
+      int kerning = 0;
+
+      int advance = 0;
+    };
+
+    struct LineBreaks
+    {
+      // lettersと同じ並び
+      // 改行(\n)は、その改行で終わる行に入れる
+      std::vector<std::size_t> lineOf;
+
+      // lettersと同じ並びで、trueなら折り返した所の空白で、描かず幅も取らない
+      std::vector<bool> hidden;
+
+      std::size_t count = 1;
+    };
+
+    // 改行(\n)と、wrapWidthに値があればその幅での折り返しで、行を分ける
+    // 前から順に、収まる所まで今の行に詰めていく
+    LineBreaks breakLines(const std::u32string& letters, const std::vector<LetterWidth>& widths, std::optional<int> wrapWidth)
+    {
+      const std::size_t count = letters.size();
+      LineBreaks breaks;
+      breaks.lineOf.assign(count, 0);
+      breaks.hidden.assign(count, false);
+
+      std::size_t line = 0;
+      std::size_t lineBegin = 0;
+      int lineWidth = 0;
+
+      // 空白しかない行では、何も見えない行を作らないよう折り返さない
+      bool lineHasLetter = false;
+
+      const auto widthOf = [&](std::size_t index)
+      {
+        return (index == lineBegin ? 0 : widths[index].kerning) + widths[index].advance;
+      };
+
+      const auto measure = [&](std::size_t from, std::size_t to)
+      {
+        int width = 0;
+        for (std::size_t index = from; index < to; ++index)
+        {
+          width += widthOf(index);
+        }
+        return width;
+      };
+
+      // 前の行の終わりの空白は隠す
+      const auto startLine = [&](std::size_t index)
+      {
+        for (std::size_t back = index; back > lineBegin && isSpace(letters[back - 1]); --back)
+        {
+          breaks.hidden[back - 1] = true;
+        }
+        ++line;
+        lineBegin = index;
+        lineWidth = 0;
+        lineHasLetter = false;
+      };
+
+      const auto place = [&](std::size_t index)
+      {
+        breaks.lineOf[index] = line;
+        lineWidth += widthOf(index);
+        lineHasLetter = lineHasLetter || !isSpace(letters[index]);
+      };
+
+      // 英語などは空白の後で、日本語などは文字と文字の間で折り返す
+      const auto canBreakBefore = [&](std::size_t index)
+      {
+        const char32_t letter = letters[index];
+        if (isSpace(letter) || staysOnPreviousLine(letter))
+        {
+          return false;
+        }
+        const char32_t previous = letters[index - 1];
+        return isSpace(previous) || breaksBetweenLetters(previous) || breaksBetweenLetters(letter);
+      };
+
+      std::size_t index = 0;
+      while (index < count)
+      {
+        if (letters[index] == U'\n')
+        {
+          breaks.lineOf[index] = line;
+          ++line;
+          lineBegin = index + 1;
+          lineWidth = 0;
+          lineHasLetter = false;
+          ++index;
+          continue;
+        }
+        if (!wrapWidth)
+        {
+          place(index);
+          ++index;
+          continue;
+        }
+
+        // 次に折り返せる所までのかたまり(英語の1語など)の途中では折り返さない
+        std::size_t end = index + 1;
+        while (end < count && letters[end] != U'\n' && !canBreakBefore(end))
+        {
+          ++end;
+        }
+
+        // 収まるかは、終わりの空白と行の先頭に置かない文字を除いて測る
+        // 除いた文字は、はみ出しても前の行に残す
+        std::size_t fitEnd = end;
+        while (fitEnd > index && (isSpace(letters[fitEnd - 1]) || staysOnPreviousLine(letters[fitEnd - 1])))
+        {
+          --fitEnd;
+        }
+
+        if (lineHasLetter && lineWidth + measure(index, fitEnd) > *wrapWidth)
+        {
+          startLine(index);
+        }
+        if (lineWidth + measure(index, fitEnd) <= *wrapWidth)
+        {
+          for (; index < end; ++index)
+          {
+            place(index);
+          }
+          continue;
+        }
+
+        // 1行に収まらない語は、はみ出す文字の前で折り返す
+        // 行の先頭に置かない文字の前と、まだ文字のない行では折り返さない
+        for (; index < end; ++index)
+        {
+          const char32_t letter = letters[index];
+          if (lineHasLetter && !isSpace(letter) && !staysOnPreviousLine(letter) && lineWidth + widthOf(index) > *wrapWidth)
+          {
+            startLine(index);
+          }
+          place(index);
+        }
+      }
+      breaks.count = line + 1;
+      return breaks;
+    }
+
     // 行の高さを決める大きさを行ごとに返す
     // 文字のない行は、その行を終える改行の大きさを使う
     // lettersは空でないこと
-    std::vector<double> lineSizes(const TextScript& script)
+    std::vector<double> lineSizes(const TextScript& script, const LineBreaks& breaks)
     {
       // 負の値はまだ文字がないことを表す
-      std::vector<double> sizes(1, -1.0);
+      std::vector<double> sizes(breaks.count, -1.0);
       for (std::size_t index = 0; index < script.letters.size(); ++index)
       {
+        // 隠した空白は、行の高さにも関わらない
+        if (breaks.hidden[index])
+        {
+          continue;
+        }
+        const std::size_t line = breaks.lineOf[index];
         const double size = script.styles[index].size;
         if (script.letters[index] == U'\n')
         {
-          if (sizes.back() < 0.0)
+          if (sizes[line] < 0.0)
           {
-            sizes.back() = size;
+            sizes[line] = size;
           }
-          sizes.push_back(-1.0);
           continue;
         }
-        sizes.back() = std::max(sizes.back(), size);
+        sizes[line] = std::max(sizes[line], size);
       }
       // 改行で終わる文の最後の空の行は、最後の改行の大きさを使う
       if (sizes.back() < 0.0)
@@ -88,21 +280,53 @@ namespace Teller::Internal
     }
 
     // まだ出していない文字も含めて並べる
+    // wrapWidthに値があれば、その幅で折り返す
     // 縁取りは送り幅と行の高さを変えないので、縁の有無で文字の位置はずれない
     // 大きさの違う文字は下の基準線でそろえ、行の高さはその行でいちばん大きい文字に合わせる
-    TextLayout layOut(FontState& font, const TextScript& script, const FontLook& look)
+    TextLayout layOut(FontState& font, const TextScript& script, const FontLook& look, std::optional<int> wrapWidth)
     {
       TextLayout layout;
       if (script.letters.empty())
       {
         return layout;
       }
-      layout.letters.resize(script.letters.size());
+      const std::size_t count = script.letters.size();
+      layout.letters.resize(count);
 
       MetricsCache cache(*font.file);
 
+      // 折り返す所を決めるため、並べる前に全ての文字の幅を測る
+      // glyphsの-1は、改行と大きさが0の文字で、描かず幅も取らない
+      std::vector<LetterWidth> widths(count);
+      std::vector<int> glyphs(count, -1);
+      int previousGlyph = -1;
+      double previousSize = 0.0;
+      for (std::size_t index = 0; index < count; ++index)
+      {
+        const char32_t codepoint = script.letters[index];
+        const TextStyle& textStyle = script.styles[index];
+        const double size = textStyle.size;
+        if (codepoint == U'\n' || !(size > 0.0))
+        {
+          previousGlyph = -1;
+          continue;
+        }
+        const int glyph = font.file->glyphIndex(codepoint);
+        glyphs[index] = glyph;
+
+        // 大きさの違う文字の間は詰めない
+        if (previousGlyph >= 0 && previousSize == size)
+        {
+          widths[index].kerning = font.file->kerning(previousGlyph, glyph, size);
+        }
+        widths[index].advance = findGlyph(font, glyph, size, glyphStyleOf(look, textStyle)).advance;
+        previousGlyph = glyph;
+        previousSize = size;
+      }
+      const LineBreaks breaks = breakLines(script.letters, widths, wrapWidth);
+
       // 行ごとの基準線を先に決める
-      const std::vector<double> sizes = lineSizes(script);
+      const std::vector<double> sizes = lineSizes(script, breaks);
       std::vector<int> baselines;
       int nextTop = 0;
       int lastTop = 0;
@@ -116,53 +340,34 @@ namespace Teller::Internal
       layout.height = lastTop + cache.get(sizes.back()).height;
 
       // 行のそろえ方は、全ての行の幅が分かってから決める
-      std::vector<int> lineWidths;
-      std::vector<std::size_t> lineOfLetter(script.letters.size());
+      std::vector<int> lineWidths(breaks.count, 0);
 
       int penX = 0;
-      int line = 0;
-      int previousGlyph = -1;
-      double previousSize = 0.0;
-
-      for (std::size_t index = 0; index < script.letters.size(); ++index)
+      for (std::size_t index = 0; index < count; ++index)
       {
+        const std::size_t line = breaks.lineOf[index];
+        const bool lineStart = index == 0 || line != breaks.lineOf[index - 1];
+        if (lineStart)
+        {
+          penX = 0;
+        }
         const TextStyle& textStyle = script.styles[index];
-        const int baseline = baselines[static_cast<std::size_t>(line)];
         LetterPlace& place = layout.letters[index];
         place.x = penX;
-        place.y = baseline;
+        place.y = baselines[line];
         place.color = textStyle.color;
         place.outlineColor = textStyle.outlineColor;
-        lineOfLetter[index] = static_cast<std::size_t>(line);
 
-        const char32_t codepoint = script.letters[index];
-        if (codepoint == U'\n')
+        // 改行、大きさが0の文字、折り返した所の空白は描かず、幅も取らない
+        const int glyph = glyphs[index];
+        if (glyph < 0 || breaks.hidden[index])
         {
-          lineWidths.push_back(penX);
-          penX = 0;
-          ++line;
-          previousGlyph = -1;
           continue;
         }
         const double size = textStyle.size;
-
-        // 大きさが0の文字は描かず、幅も取らない
-        if (!(size > 0.0))
+        if (!lineStart)
         {
-          previousGlyph = -1;
-          continue;
-        }
-        GlyphStyle style;
-        style.antialias = look.antialias;
-        style.bold = textStyle.bold;
-        style.italic = textStyle.italic;
-
-        const int glyph = font.file->glyphIndex(codepoint);
-
-        // 大きさの違う文字の間は詰めない
-        if (previousGlyph >= 0 && previousSize == size)
-        {
-          penX += font.file->kerning(previousGlyph, glyph, size);
+          penX += widths[index].kerning;
           place.x = penX;
         }
         place.size = size;
@@ -172,6 +377,7 @@ namespace Teller::Internal
         const int lineTop = -metrics.ascent;
 
         // findGlyphの戻り値は、後で別の文字を探してもunordered_mapの仕様で無効にならない
+        const GlyphStyle style = glyphStyleOf(look, textStyle);
         const CachedGlyph& cached = findGlyph(font, glyph, size, style);
         if (cached.image != nullptr)
         {
@@ -213,10 +419,8 @@ namespace Teller::Internal
         }
 
         penX += cached.advance;
-        previousGlyph = glyph;
-        previousSize = size;
+        lineWidths[line] = penX;
       }
-      lineWidths.push_back(penX);
 
       const int width = *std::max_element(lineWidths.begin(), lineWidths.end());
       layout.width = width;
@@ -224,9 +428,9 @@ namespace Teller::Internal
       // 各行を寄せ方の横の向きにそろえる
       // 中央にそろえて半端が出るときは左へ寄せ、文字を整数のピクセルに置く
       const double ratioX = anchorRatio(look.anchor).x;
-      for (std::size_t index = 0; index < layout.letters.size(); ++index)
+      for (std::size_t index = 0; index < count; ++index)
       {
-        const int lineWidth = lineWidths[lineOfLetter[index]];
+        const int lineWidth = lineWidths[breaks.lineOf[index]];
         layout.letters[index].x += std::floor((width - lineWidth) * ratioX);
       }
       return layout;
@@ -394,18 +598,64 @@ namespace Teller::Internal
     return entryFor(text, look).script;
   }
 
-  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look)
+  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, std::optional<int> wrapWidth)
   {
     if (font.file == nullptr)
     {
       return nullptr;
     }
     TextLayoutEntry& entry = entryFor(text, look);
-    if (!entry.layout)
+
+    auto found = entry.layouts.find(wrapWidth);
+    if (found == entry.layouts.end())
     {
-      entry.layout = layOut(font, entry.script, look);
+      found = entry.layouts.emplace(wrapWidth, layOut(font, entry.script, look, wrapWidth)).first;
     }
-    return &*entry.layout;
+    return &found->second;
+  }
+
+  std::optional<int> wrapWidthOf(const DrawnTextState& drawn, const FontState& font)
+  {
+    if (!font.wrap)
+    {
+      return std::nullopt;
+    }
+    const std::shared_ptr<LayerState> layer = font.layerState.lock();
+    if (layer == nullptr || layer->window == nullptr)
+    {
+      return std::nullopt;
+    }
+
+    const double half = wrapScreenWidth(*layer->window) / 2.0;
+
+    // .smooth()で動かしている間に折り返す所が変わらないよう、行き先の位置で測る
+    const double x = drawn.xTransition.destination();
+    const double toRight = half - x;
+    const double toLeft = x + half;
+
+    double width = 0.0;
+    switch (font.anchor)
+    {
+      case Anchor::topLeft:
+      case Anchor::left:
+      case Anchor::bottomLeft:
+        width = toRight;
+        break;
+      case Anchor::topRight:
+      case Anchor::right:
+      case Anchor::bottomRight:
+        width = toLeft;
+        break;
+      case Anchor::top:
+      case Anchor::center:
+      case Anchor::bottom:
+      default:
+        width = 2.0 * std::min(toRight, toLeft);
+        break;
+    }
+
+    constexpr auto widest = static_cast<double>(std::numeric_limits<int>::max());
+    return static_cast<int>(std::clamp(std::floor(width), 0.0, widest));
   }
 
   // フォントの設定が変わったときは、前の並べ方と今の並べ方の間を文字ごとに補間する
@@ -418,7 +668,8 @@ namespace Teller::Internal
       return std::nullopt;
     }
     const FontLook nowLook = currentLook(*font);
-    const TextLayout* now = layoutFor(text, *font, nowLook);
+    const std::optional<int> nowWrapWidth = wrapWidthOf(drawn, *font);
+    const TextLayout* now = layoutFor(text, *font, nowLook, nowWrapWidth);
 
     TextLook look;
     look.x = drawn.x;
@@ -438,12 +689,12 @@ namespace Teller::Internal
     look.x = interpolate(drawn.previousX, drawn.x, alpha);
     look.y = interpolate(drawn.previousY, drawn.y, alpha);
 
-    // 寄せ方は途中の値に意味がないので、変わったときは今の並べ方のまま描く
-    if (!font->hasPrevious || font->previous == nowLook || font->previous.anchor != nowLook.anchor)
+    // 寄せ方と折り返す幅は途中の値に意味がないので、変わったときは今の並べ方のまま描く
+    if (!font->hasPrevious || font->previous == nowLook || font->previous.anchor != nowLook.anchor || drawn.previousWrapWidth != nowWrapWidth)
     {
       return look;
     }
-    const TextLayout* previous = layoutFor(text, *font, font->previous);
+    const TextLayout* previous = layoutFor(text, *font, font->previous, drawn.previousWrapWidth);
     if (previous->letters.size() != now->letters.size())
     {
       return look;
