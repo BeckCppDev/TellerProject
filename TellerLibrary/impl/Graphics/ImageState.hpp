@@ -95,6 +95,10 @@ namespace Teller::Internal
 
     std::shared_ptr<const ImageFrames> frames;
 
+    // これから出すものの値で、層には並べない
+    // 作るときにframesを読むので、framesより後に並べる
+    DrawnImageState base;
+
     // キーはdraw()が返した番号
     std::map<int, std::unique_ptr<DrawnImageState>> drawn;
 

@@ -22,7 +22,6 @@ namespace Teller::Internal
     struct SetterWarned
     {
       bool invalidId = false;
-      bool nothingDrawn = false;
       bool notFinite = false;
       bool outOfRange = false;
     };
@@ -37,18 +36,6 @@ namespace Teller::Internal
       }
       warned = true;
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: %s() was given the number %d, which is not drawn now, so %s", function, id, result);
-#endif
-    }
-
-    void warnNothingDrawn([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function)
-    {
-#ifndef NDEBUG
-      if (warned)
-      {
-        return;
-      }
-      warned = true;
-      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Image: %s() without a number does nothing because nothing is drawn", function);
 #endif
     }
 
@@ -157,10 +144,12 @@ namespace Teller::Internal
       return found == state.drawn.end() ? nullptr : found->second.get();
     }
 
+    // これから出すものの値と、出ている全てのTransitionを集める
     std::vector<Transition*> collectTransitions(ImageState& state, Transition DrawnImageState::* member)
     {
       std::vector<Transition*> transitions;
-      transitions.reserve(state.drawn.size());
+      transitions.reserve(state.drawn.size() + 1);
+      transitions.push_back(&(state.base.*member));
       for (const auto& [id, drawn] : state.drawn)
       {
         transitions.push_back(&((*drawn).*member));
@@ -249,16 +238,11 @@ namespace Teller::Internal
       return Change(drawn->*setter.transition, value);
     }
 
-    // 値を調べてから出ているものがあるかを調べる
+    // これから出すものの値と、出ている全てを変える
     Change changeAll(ImageState& state, RealSetter& setter, double value)
     {
       if (!acceptsValue(setter, value))
       {
-        return noChange();
-      }
-      if (state.drawn.empty())
-      {
-        warnNothingDrawn(setter.warned.nothingDrawn, setter.name);
         return noChange();
       }
       return Change(collectTransitions(state, setter.transition), value);
@@ -313,7 +297,7 @@ namespace Teller::Internal
       drawn->*setter.member = value;
     }
 
-    // 値を調べてから出ているものがあるかを調べる
+    // これから出すものの値と、出ている全てを変える
     template <class T>
     void setAll(ImageState& state, InstantSetter<T>& setter, T value)
     {
@@ -321,15 +305,35 @@ namespace Teller::Internal
       {
         return;
       }
-      if (state.drawn.empty())
-      {
-        warnNothingDrawn(setter.warned.nothingDrawn, setter.name);
-        return;
-      }
+      state.base.*setter.member = value;
       for (const auto& [id, drawn] : state.drawn)
       {
         (*drawn).*setter.member = value;
       }
+    }
+
+    // fromが.smooth()で変わっている途中なら、toも同じ時刻に目標へ着く
+    void copyLook(const DrawnImageState& from, DrawnImageState& to)
+    {
+      to.x = from.x;
+      to.y = from.y;
+      to.scaleX = from.scaleX;
+      to.scaleY = from.scaleY;
+      to.rotation = from.rotation;
+      to.opacity = from.opacity;
+      to.visible = from.visible;
+      to.flipX = from.flipX;
+      to.flipY = from.flipY;
+      to.anchor = from.anchor;
+      to.frame = from.frame;
+
+      // follow()は値を写した後に呼ぶ
+      to.xTransition.follow(from.xTransition);
+      to.yTransition.follow(from.yTransition);
+      to.scaleXTransition.follow(from.scaleXTransition);
+      to.scaleYTransition.follow(from.scaleYTransition);
+      to.rotationTransition.follow(from.rotationTransition);
+      to.opacityTransition.follow(from.opacityTransition);
     }
 
     // 使えない番号は警告を出してnullptrを返す
@@ -361,6 +365,7 @@ namespace Teller::Internal
   ImageState::ImageState(Layer& layer, std::shared_ptr<const ImageFrames> frames)
     : layer(&layer)
     , frames(std::move(frames))
+    , base(*this, 0)
   {
   }
 
@@ -640,6 +645,7 @@ namespace Teller
   {
     state_->layerResolved = other.state_->layerResolved;
     state_->layerState = other.state_->layerState;
+    Internal::copyLook(other.state_->base, state_->base);
   }
 
   Image& Image::operator=(const Image& other)
@@ -659,9 +665,11 @@ namespace Teller
       Internal::eraseAll(*state_);
       state_->layer = other.state_->layer;
       state_->frames = other.state_->frames;
+      state_->base.frames = other.state_->frames;
     }
     state_->layerResolved = other.state_->layerResolved;
     state_->layerState = other.state_->layerState;
+    Internal::copyLook(other.state_->base, state_->base);
     return *this;
   }
 
@@ -738,6 +746,7 @@ namespace Teller
     }
 
     auto drawn = std::make_unique<Internal::DrawnImageState>(state, Internal::nextDrawSequence());
+    Internal::copyLook(state.base, *drawn);
     layer->drawn.push_back(drawn.get());
     const int id = state.nextId++;
     state.drawn.emplace(id, std::move(drawn));
@@ -752,6 +761,66 @@ namespace Teller
   bool Image::isDrawn() const
   {
     return !state_->drawn.empty();
+  }
+
+  int Image::getNextId() const
+  {
+    return state_->nextId;
+  }
+
+  double Image::getX() const
+  {
+    return state_->base.x;
+  }
+
+  double Image::getY() const
+  {
+    return state_->base.y;
+  }
+
+  double Image::getScaleX() const
+  {
+    return state_->base.scaleX;
+  }
+
+  double Image::getScaleY() const
+  {
+    return state_->base.scaleY;
+  }
+
+  double Image::getRotation() const
+  {
+    return state_->base.rotation;
+  }
+
+  double Image::getOpacity() const
+  {
+    return state_->base.opacity;
+  }
+
+  bool Image::isVisible() const
+  {
+    return state_->base.visible;
+  }
+
+  bool Image::isFlipX() const
+  {
+    return state_->base.flipX;
+  }
+
+  bool Image::isFlipY() const
+  {
+    return state_->base.flipY;
+  }
+
+  Anchor Image::getAnchor() const
+  {
+    return state_->base.anchor;
+  }
+
+  int Image::getFrame() const
+  {
+    return state_->base.frame;
   }
 
   Change Image::setX(Pixels x)

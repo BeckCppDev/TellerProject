@@ -135,7 +135,7 @@ namespace Teller
 
     virtual ~Text();
 
-    // 文字列とつなぐフォントだけを写し、draw()で出しているものは写さない
+    // 文字列、つなぐフォント、これから出すものの位置と{}の値を写し、draw()で出しているものは写さない
     Text(const Text& other);
     Text& operator=(const Text& other);
 
@@ -145,7 +145,9 @@ namespace Teller
     Text& operator=(Text&& other) noexcept;
 
     // 呼ぶたびに1つ出し、0から始まる番号を返す
-    // 出したものはerase()するまで出続け、位置は画面の中央から、文字送りは1文字目から、{}は初期値から始まる
+    // 出したものはerase()するまで出続け、文字送りは1文字目から始まる
+    // 位置と{}の値は、その時点の、これから出すものの値から始まる
+    // 番号なしのsetX()とsetY()を.smooth()で変えている途中なら、出したものもほかと同じ時刻に目標へ着く
     // フォントを読めなかったときと、フォントや層が消えた後は-1を返す
     virtual int draw();
 
@@ -156,9 +158,18 @@ namespace Teller
     // 何も出ていなくても警告を出さない
     [[nodiscard]] virtual bool isDrawn() const;
 
-    // 出ている全てを動かす
+    // 次のdraw()が返す番号
+    // draw()が失敗したときは番号を使わないので、次に成功したdraw()がこの番号を返す
+    [[nodiscard]] virtual int getNextId() const;
+
+    // これから出すものの位置で、最初は0
+    [[nodiscard]] virtual double getX() const;
+    [[nodiscard]] virtual double getY() const;
+
+    // これから出すものの位置と、出ている全てを動かす
+    // 何も出ていないときも警告を出さない
     // .smooth()を付けたときは、それぞれが今の位置から同じ時間をかけて向かう
-    // 何も出ていないときと、NaNと無限大は、警告を出して何もしない
+    // NaNと無限大は警告を出して何もしない
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
 
@@ -171,9 +182,9 @@ namespace Teller
     virtual void skip();
     virtual void restart();
 
-    // 出ている全ての{}を、{}と同じ数の値で前から順に置き換える
-    // 何も出ていないとき、数が合わないとき、NaNと無限大は、警告を出して何もしない
-    // 後からdraw()で出すものは初期値から始まる
+    // これから出すものと出ている全ての{}を、{}と同じ数の値で前から順に置き換える
+    // 何も出ていないときも警告を出さない
+    // 数が合わないとき、NaNと無限大は、警告を出して何もしない
     template <Internal::TextValue... Values>
     void setValues(const Values&... values)
     {
@@ -181,8 +192,9 @@ namespace Teller
       setValueList(texts);
     }
 
-    // 出ている全てのindex番目(0から)の{}だけを置き換える
-    // 何も出ていないとき、indexに合う{}がないとき、NaNと無限大は、警告を出して何もしない
+    // これから出すものと出ている全てのindex番目(0から)の{}だけを置き換える
+    // 何も出ていないときも警告を出さない
+    // indexに合う{}がないとき、NaNと無限大は、警告を出して何もしない
     template <Internal::TextValue T>
     void setValueAt(int index, const T& value)
     {

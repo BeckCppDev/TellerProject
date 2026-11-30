@@ -7,10 +7,9 @@ target_sources(TellerLibrary
     BASE_DIRS src
     FILES
       src/Teller.hpp
-      src/Teller/Asset/Asset.hpp
       src/Teller/Asset/AssetPath.hpp
-      src/Teller/Asset/Sound.hpp
       src/Teller/Audio/Audio.hpp
+      src/Teller/Audio/Channel.hpp
       src/Teller/Graphics/Image.hpp
       src/Teller/Graphics/Layer.hpp
       src/Teller/Input/ButtonState.hpp
@@ -39,12 +38,13 @@ target_sources(TellerLibrary
 # impl/は実装と内部用のヘッダー
 target_sources(TellerLibrary
   PRIVATE
-    impl/Asset/Asset.cpp
+    impl/Asset/AssetFiles.cpp
     impl/Asset/AssetFiles.hpp
     impl/Audio/Audio.cpp
-    impl/Audio/AudioBus.cpp
     impl/Audio/AudioBus.hpp
-    impl/Audio/Sound.cpp
+    impl/Audio/AudioEngine.cpp
+    impl/Audio/AudioState.hpp
+    impl/Audio/Channel.cpp
     impl/Graphics/DrawBus.cpp
     impl/Graphics/DrawBus.hpp
     impl/Graphics/Image.cpp

@@ -42,6 +42,10 @@ namespace Teller::Internal
     // 値はその時点のまま残る
     void cancel();
 
+    // sourceの変化の続きを同じように進め、同じ時刻に目標へ着く
+    // 先に値をsourceと同じにしておく
+    void follow(const Transition& source);
+
     // .smooth()で動かしている間は行き先の値、それ以外は今の値を返す
     [[nodiscard]] double destination() const;
 

@@ -132,6 +132,20 @@ namespace Teller::Internal
     running_ = false;
   }
 
+  void Transition::follow(const Transition& source)
+  {
+    hasTarget_ = source.hasTarget_;
+    running_ = source.running_;
+    from_ = source.from_;
+    to_ = source.to_;
+    easing_ = source.easing_;
+    totalTicks_ = source.totalTicks_;
+    elapsedTicks_ = source.elapsedTicks_;
+
+    // 次のadvance()で外からの変更とみなされないようにする
+    lastRead_ = handlers_.read();
+  }
+
   double Transition::destination() const
   {
     return running_ ? to_ : handlers_.read();

@@ -131,7 +131,7 @@ namespace Teller
 
     virtual ~Image();
 
-    // 読むファイルとつなぐ層だけを写し、draw()で出しているものは写さない
+    // 読むファイル、つなぐ層、これから出すものの値を写し、draw()で出しているものは写さない
     Image(const Image& other);
     Image& operator=(const Image& other);
 
@@ -141,7 +141,8 @@ namespace Teller
     Image& operator=(Image&& other) noexcept;
 
     // 呼ぶたびに1つ出し、0から始まる番号を返す
-    // 出したものはerase()するまで出続け、位置は画面の中央から始まる
+    // 出したものはerase()するまで出続け、その時点の、これから出すものの値から始まる
+    // 番号なしのセッターを.smooth()で変えている途中なら、出したものもほかと同じ時刻に目標へ着く
     // 読み込みに失敗したときと、層が消えた後は-1を返す
     virtual int draw();
 
@@ -152,14 +153,32 @@ namespace Teller
     // 何も出ていなくても警告を出さない
     [[nodiscard]] virtual bool isDrawn() const;
 
-    // 出ている全てを動かす
+    // 次のdraw()が返す番号
+    // draw()が失敗したときは番号を使わないので、次に成功したdraw()がこの番号を返す
+    [[nodiscard]] virtual int getNextId() const;
+
+    // 番号なしのゲッターは、これから出すものの値を返す
+    // 最初の値はDrawnImageの同じ名前のゲッターと同じ
+    [[nodiscard]] virtual double getX() const;
+    [[nodiscard]] virtual double getY() const;
+    [[nodiscard]] virtual double getScaleX() const;
+    [[nodiscard]] virtual double getScaleY() const;
+    [[nodiscard]] virtual double getRotation() const;
+    [[nodiscard]] virtual double getOpacity() const;
+    [[nodiscard]] virtual bool isVisible() const;
+    [[nodiscard]] virtual bool isFlipX() const;
+    [[nodiscard]] virtual bool isFlipY() const;
+    [[nodiscard]] virtual Anchor getAnchor() const;
+    [[nodiscard]] virtual int getFrame() const;
+
+    // 番号なしのセッターは、これから出すものの値と、出ている全てを変える
+    // 何も出ていないときも警告を出さない
     // .smooth()を付けたときは、それぞれが今の位置から同じ時間をかけて向かう
-    // 何も出ていないときと、NaNと無限大は、警告を出して何もしない
+    // NaNと無限大は警告を出して何もしない
     virtual Change setX(Pixels x);
     virtual Change setY(Pixels y);
 
-    // 出ている全てにかかり、受け付ける値はDrawnImageの同じ名前のセッターと同じ
-    // 何も出ていないときは警告を出して何もしない
+    // 受け付ける値はDrawnImageの同じ名前のセッターと同じ
     virtual Change setScaleX(double percent);
     virtual Change setScaleY(double percent);
     template <std::same_as<bool> T>

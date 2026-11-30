@@ -1,10 +1,9 @@
 // TellerLibraryの全機能を読み込む
 #pragma once
 
-#include <Teller/Asset/Asset.hpp>
 #include <Teller/Asset/AssetPath.hpp>
-#include <Teller/Asset/Sound.hpp>
 #include <Teller/Audio/Audio.hpp>
+#include <Teller/Audio/Channel.hpp>
 #include <Teller/Graphics/Image.hpp>
 #include <Teller/Graphics/Layer.hpp>
 #include <Teller/Input/ButtonState.hpp>

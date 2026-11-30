@@ -1,0 +1,172 @@
+#pragma once
+
+#include <Teller/Audio/Audio.hpp>
+#include <Teller/Audio/Channel.hpp>
+
+#include <Smooth/Transition.hpp>
+
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <vector>
+
+// ChannelとAudioの中身
+// 音を作る処理はAudioEngine.cppにある
+namespace Teller::Internal
+{
+  // 音声ファイル1つ
+  // コピーしたAudioと、そのAudioで鳴らしている再生が共有する
+  struct SoundFile
+  {
+    SoundFile(std::filesystem::path writtenPath, std::filesystem::path sourceDirectory);
+
+    // 音を読んでいる再生は、このファイルを共有しているので先に消えている
+    ~SoundFile();
+
+    SoundFile(const SoundFile&) = delete;
+    SoundFile& operator=(const SoundFile&) = delete;
+
+    // 利用者が書いたパスと、そのパスを書いたcppのフォルダ
+    std::filesystem::path writtenPath;
+    std::filesystem::path sourceDirectory;
+
+    // 読み込むまではnullptr
+    // ファイル全体を展開せず、鳴らす分だけデコードする
+    MIX_Audio* audio = nullptr;
+
+    // ファイルのサンプリング周波数
+    int frequency = 0;
+
+    // 読み込みを試すのは1回だけ
+    bool loadAttempted = false;
+  };
+
+  // チャンネルと再生の両方が持つ設定
+  struct MixSettings
+  {
+    MixSettings();
+
+    // Transitionがアドレスを登録するので、コピーと移動を禁止する
+    MixSettings(const MixSettings&) = delete;
+    MixSettings& operator=(const MixSettings&) = delete;
+
+    // 0から100の%
+    double volume = 100.0;
+
+    bool muted = false;
+
+    // 上の値を参照するので、値より後に並べる
+    Transition volumeTransition;
+  };
+
+  // fromが.smooth()で変わっている途中なら、toも同じ時刻に目標へ着く
+  void copyMixSettings(const MixSettings& from, MixSettings& to);
+
+  // 音に掛ける倍率で、ミュートなら0
+  [[nodiscard]] double gainOf(const MixSettings& settings);
+
+  struct ChannelState
+  {
+    explicit ChannelState(const Window& window);
+    ~ChannelState();
+
+    ChannelState(const ChannelState&) = delete;
+    ChannelState& operator=(const ChannelState&) = delete;
+
+    // つないだウインドウで、ウインドウが消えた後はnullptr
+    const Window* window;
+
+    MixSettings settings;
+
+    // 前の周期の終わりに掛けた倍率
+    // 次の周期はここから1フレームずつ変え、急な変化でプツッと鳴らないようにする
+    // 負なら1周期も作っておらず、最初の周期は変化させない
+    double appliedGain = -1.0;
+
+    // この周期に、このチャンネルで鳴らした音を足したもの
+    std::vector<float> mixed;
+  };
+
+  // play()で鳴らしたもの(再生)1つ
+  // 1回分の音の読み出しと周波数の変換を、再生ごとに別々に持つので、同じ音を重ねて鳴らせる
+  struct PlaybackState
+  {
+    explicit PlaybackState(std::shared_ptr<const SoundFile> file);
+    ~PlaybackState();
+
+    PlaybackState(const PlaybackState&) = delete;
+    PlaybackState& operator=(const PlaybackState&) = delete;
+
+    // 再生している間はファイルが消えないよう共有する
+    std::shared_ptr<const SoundFile> file;
+
+    // ファイルと同じ周波数のミキサーとトラックで、周波数を変えずにデコードする
+    MIX_Mixer* decoder = nullptr;
+    MIX_Track* source = nullptr;
+
+    // デコードした音を48000Hzへ変換する
+    SDL_AudioStream* resampler = nullptr;
+
+    // この周期の分の、48000Hzに変換した音
+    std::vector<float> cycle;
+
+    // 今の1回分でデコードした、ファイルの周波数のフレーム数
+    // 1フレームも読めない音を、ループで無限に繰り返さないために使う
+    std::int64_t decodedFrames = 0;
+
+    // 最後までデコードし、先頭に戻らなかったらtrue
+    bool sourceEnded = false;
+
+    bool paused = false;
+    bool loop = false;
+
+    MixSettings settings;
+
+    // ChannelState::appliedGainと同じ
+    double appliedGain = -1.0;
+  };
+
+  struct AudioState
+  {
+    AudioState(Channel& channel, std::shared_ptr<SoundFile> file);
+
+    // 鳴っている音を全て止める
+    // 最後のAudioが消えたら出力機器を閉じる
+    ~AudioState();
+
+    AudioState(const AudioState&) = delete;
+    AudioState& operator=(const AudioState&) = delete;
+
+    // 別のcppのグローバル変数のチャンネルはまだ作られていないことがあるので、中身は最初のplay()まで読まない
+    Channel* channel;
+    bool channelResolved = false;
+    std::weak_ptr<ChannelState> channelState;
+
+    std::shared_ptr<SoundFile> file;
+
+    // これから鳴らすものの設定
+    MixSettings settings;
+    bool loop = false;
+
+    // キーはplay()が返した番号
+    std::map<int, std::unique_ptr<PlaybackState>> playbacks;
+
+    int nextId = 0;
+  };
+
+  // 読み込み済みならtrueを返す
+  // 失敗したときは警告を出してfalseを返し、次からは読み直さずにfalseを返す
+  bool loadSoundFile(SoundFile& file);
+
+  // 最初から鳴らし始めた再生を作る
+  // 失敗したときはログを出してnullptrを返す
+  [[nodiscard]] std::unique_ptr<PlaybackState> createPlayback(const std::shared_ptr<const SoundFile>& file);
+
+  // 出力機器をまだ開いていなければ開く
+  // 開けなくても音は作り続けるので、play()は失敗にしない
+  void openOutputDevice();
+}

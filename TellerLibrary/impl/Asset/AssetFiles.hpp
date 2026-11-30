@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-// 画像とフォントで共通のパスの扱い
+// 画像、フォント、音声で共通のパスの扱い
 namespace Teller::Internal
 {
   // SDL3の文字列はUTF-8

@@ -1,99 +1,31 @@
 #pragma once
 
-#include <SDL3/SDL.h>
-#include <SDL3_mixer/SDL_mixer.h>
-
-#include <cstdint>
-#include <filesystem>
-#include <memory>
 #include <span>
 
-// 鳴らす指示の通り道と、音を作る処理の入口
-// 送り主はAudioを知らずに流し、Audioは購読している送り主の音だけを鳴らす
-// play()の指示は送り主のupdate()で確定し、LoopCtrl::update()のたびに1周期分の音になる
+namespace Teller
+{
+  class Window;
+}
+
+// LoopCtrlとWindowから音声を動かす入口
+// 音はLoopCtrl::update()のたびに1周期分ずつ作って出力機器へ送る
 namespace Teller::Internal
 {
-  struct SoundData
-  {
-    SoundData(const void* source, std::filesystem::path writtenPath, std::filesystem::path sourceDirectory);
-    ~SoundData();
+  // LoopCtrl::update()が呼ぶ
+  // 1周期分の音を作って出力機器へ送る
+  // 長さは実時間ではなくlogicのfpsで決まるので、作る音は決定的になる
+  void deliverAudio();
 
-    SoundData(const SoundData&) = delete;
-    SoundData& operator=(const SoundData&) = delete;
-
-    // 送り主の識別にだけ使う
-    const void* source;
-
-    std::filesystem::path writtenPath;
-    std::filesystem::path sourceDirectory;
-
-    // 読み込むまではnullptr
-    // ファイル全体を展開せず、鳴らす分だけデコードする
-    MIX_Audio* audio = nullptr;
-
-    // ファイルのサンプリング周波数
-    int frequency = 0;
-
-    // play()からの自動の読み込みを1回に限る
-    bool loadAttempted = false;
-  };
-
-  // 失敗したときはログを出してfalseを返す
-  bool loadSound(SoundData& sound);
-
-  // 同じ音への指示は1周期に1つにまとめる
-  struct PlayMessage
-  {
-    // 送り主が破棄されても周期の終わりまで音を保つ
-    std::shared_ptr<const SoundData> sound;
-
-    bool loop = false;
-    bool fromStart = false;
-  };
-
-  void publishPlay(const std::shared_ptr<const SoundData>& sound);
-  void markPlayLoop(const SoundData* sound);
-  void markPlayFromStart(const SoundData* sound);
-
-  // sourceの指示を確定した指示の末尾へ移す
-  void commitPlay(const void* source);
-
-  [[nodiscard]] std::span<const PlayMessage> committedPlays();
-
-  // 確定した指示を、確定しなかった指示とともに捨てる
-  void clearPlays();
-
-  // 購読忘れの警告にだけ使う
-  void noteAudioSubscribed(const void* source);
-  [[nodiscard]] bool isAudioSubscribedByAny(const void* source);
-
-  void notifyAudioSourceReleased(const void* source);
-
-  // 以下はAudio.cppで定義する
-
-  // 失敗したときはログを出してfalseを返す
-  bool initMixerLibrary();
-
-  // Sound::getPosition()とSound::isFinished()が返す値
-  struct PlaybackStatus
-  {
-    std::int64_t positionMicroseconds = 0;
-    bool finished = false;
-  };
-
-  // 直前の周期の終わりの値を返す
-  // 一度も鳴らしていない音は0とfalse
-  [[nodiscard]] PlaybackStatus playbackStatus(const SoundData* sound);
-
-  // 確定した指示から1周期分の音を作り、指示を捨てる
+  // 1周期分の音を作り、鳴り終わった再生を消す
   // 戻り値は48000Hzのステレオで、左右を交互に並べる
   // 出力機器には送らない
   std::span<const float> generateAudioCycle(int frames);
 
-  // LoopCtrl::update()が呼ぶ
-  void deliverAudio();
+  // Windowが閉じるときに、バツを押したときの設定がCloseBehavior::quitなら呼ばれる
+  // windowにつないだチャンネルで鳴っている全ての音を止める
+  void stopWindowAudio(const Window* window);
 
-  // 音や送り主が消える前に、その音を読み出す資源とAudioが持つ関連の資源を片付ける
-  void releaseSoundVoices(const SoundData* sound);
-  void releaseSourceSubscriptions(const void* source);
+  // Windowのデストラクタが呼ぶ
+  // チャンネルが消えたWindowのアドレスを持ち続けないよう切り離す
+  void disconnectChannels(const Window* window);
 }

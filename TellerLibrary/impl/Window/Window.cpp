@@ -1,4 +1,5 @@
 #include <Window/WindowInternal.hpp>
+#include <Audio/AudioBus.hpp>
 #include <Graphics/LayerState.hpp>
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
@@ -487,6 +488,12 @@ namespace Teller::Internal
 
       // 閉じた後に届く通知はウインドウを特定できず捨てるので、ここで離したことにする
       releaseWindowKeys(state.owner);
+
+      // 裏で動かし続ける設定では、音は利用者が止めるまで鳴り続ける
+      if (state.settings.closeBehavior == CloseBehavior::quit)
+      {
+        stopWindowAudio(state.owner);
+      }
 
       // GPU上の画像はrendererと一緒に消える
       state.textures.clear();
@@ -1114,9 +1121,10 @@ namespace Teller
     {
       Internal::closeWindow(*state_);
     }
-    // 層と入力は、消えたWindowのアドレスを持ち続けないよう切り離す
+    // 層、入力、チャンネルは、消えたWindowのアドレスを持ち続けないよう切り離す
     Internal::disconnectLayers(this);
     Internal::disconnectInputs(this);
+    Internal::disconnectChannels(this);
     if (state_->videoInitialized)
     {
       SDL_QuitSubSystem(SDL_INIT_VIDEO);

@@ -164,9 +164,13 @@ namespace Teller::Internal
     std::string markup;
 
     // {}の初期値
-    // 文字列を読むと警告が出ることがあるので、最初のdraw()まで読まない
+    // 文字列を読むと警告が出ることがあるので、グローバル変数の初期化では読まず、最初に要るときに読む
     bool defaultsResolved = false;
     std::vector<std::string> defaults;
+
+    // これから出すものの位置と{}の値で、層には並べない
+    // valuesは初期値を読むまで空
+    DrawnTextState base;
 
     // キーはdraw()が返した番号
     std::map<int, std::unique_ptr<DrawnTextState>> drawn;

@@ -34,7 +34,6 @@ namespace Teller::Internal
     struct Warned
     {
       bool invalidId = false;
-      bool nothingDrawn = false;
       bool notFinite = false;
     };
 
@@ -154,7 +153,7 @@ namespace Teller::Internal
       return Change(drawn->*setter.transition, value);
     }
 
-    // 値を調べてから出ているものがあるかを調べる
+    // これから出すものの位置と、出ている全てを変える
     Change changeAll(TextState& state, PositionSetter& setter, double value)
     {
       if (!std::isfinite(value))
@@ -162,13 +161,9 @@ namespace Teller::Internal
         warnNotFinite(setter.warned.notFinite, setter.name, value);
         return noChange();
       }
-      if (state.drawn.empty())
-      {
-        warnNothingDrawn(setter.warned.nothingDrawn, setter.name, "does nothing");
-        return noChange();
-      }
       std::vector<Transition*> transitions;
-      transitions.reserve(state.drawn.size());
+      transitions.reserve(state.drawn.size() + 1);
+      transitions.push_back(&(state.base.*setter.transition));
       for (const auto& [id, drawn] : state.drawn)
       {
         transitions.push_back(&((*drawn).*setter.transition));
@@ -373,6 +368,39 @@ namespace Teller::Internal
       }
     }
 
+    // fromが.smooth()で動いている途中なら、toも同じ時刻に目標へ着く
+    void copyPlace(const DrawnTextState& from, DrawnTextState& to)
+    {
+      to.x = from.x;
+      to.y = from.y;
+
+      // follow()は値を写した後に呼ぶ
+      to.xTransition.follow(from.xTransition);
+      to.yTransition.follow(from.yTransition);
+    }
+
+    // まだ読んでいなければ{}の初期値を読み、これから出すものの値にする
+    // 初期値は見た目によらないので、フォントの設定を使わずに1回だけ読む
+    void resolveDefaults(TextState& state)
+    {
+      if (state.defaultsResolved)
+      {
+        return;
+      }
+      state.defaultsResolved = true;
+      state.defaults = parseTextMarkup(state.markup, TextStyle{}).defaults;
+      state.base.values = state.defaults;
+    }
+
+    // otherの{}の初期値と、これから出すものの位置と{}の値をstateへ写す
+    void copyBase(const TextState& other, TextState& state)
+    {
+      state.defaultsResolved = other.defaultsResolved;
+      state.defaults = other.defaults;
+      state.base.values = other.base.values;
+      copyPlace(other.base, state.base);
+    }
+
     // 使えない番号は警告を出してnullptrを返す
     // warnedは呼び出し元の関数ごとに持たせ、resultは警告の文に入れる結果
     DrawnTextState* findOrWarn(TextState& state, int id, bool& warned, const char* function, const char* result)
@@ -397,6 +425,7 @@ namespace Teller::Internal
   TextState::TextState(Font& font, std::string markup)
     : font(&font)
     , markup(std::move(markup))
+    , base(*this, 0)
   {
     texts().push_back(this);
   }
@@ -623,6 +652,7 @@ namespace Teller
     state_->fontResolved = other.state_->fontResolved;
     state_->fontState = other.state_->fontState;
     state_->layerState = other.state_->layerState;
+    Internal::copyBase(*other.state_, *state_);
   }
 
   Text& Text::operator=(const Text& other)
@@ -643,14 +673,11 @@ namespace Teller
       state_->font = other.state_->font;
       state_->markup = other.state_->markup;
       state_->layouts.clear();
-
-      // 新しい文字列の初期値は、次のdraw()で読み直す
-      state_->defaultsResolved = false;
-      state_->defaults.clear();
     }
     state_->fontResolved = other.state_->fontResolved;
     state_->fontState = other.state_->fontState;
     state_->layerState = other.state_->layerState;
+    Internal::copyBase(*other.state_, *state_);
     return *this;
   }
 
@@ -725,16 +752,12 @@ namespace Teller
     }
     state.layerState = layer;
 
-    // 初期値は見た目によらないので、フォントの設定を使わずに1回だけ読む
-    if (!state.defaultsResolved)
-    {
-      state.defaultsResolved = true;
-      state.defaults = Internal::parseTextMarkup(state.markup, Internal::TextStyle{}).defaults;
-    }
+    Internal::resolveDefaults(state);
 
     // 待たずに出せる文字(1文字目など)は、draw()した周期から出す
     auto drawn = std::make_unique<Internal::DrawnTextState>(state, Internal::nextDrawSequence());
-    drawn->values = state.defaults;
+    drawn->values = state.base.values;
+    Internal::copyPlace(state.base, *drawn);
     const Internal::TextScript& script = Internal::scriptFor(state, Internal::currentLook(*font), drawn->values);
     Internal::proceed(*drawn, script, font->speed, 0.0);
     Internal::shuffleEffects(*drawn, script);
@@ -753,6 +776,21 @@ namespace Teller
   bool Text::isDrawn() const
   {
     return !state_->drawn.empty();
+  }
+
+  int Text::getNextId() const
+  {
+    return state_->nextId;
+  }
+
+  double Text::getX() const
+  {
+    return state_->base.x;
+  }
+
+  double Text::getY() const
+  {
+    return state_->base.y;
   }
 
   Change Text::setX(Pixels x)
@@ -812,17 +850,15 @@ namespace Teller
     return DrawnText(state_.get(), id);
   }
 
+  // {}の数を知るため、初期値をまだ読んでいなければここで読む
   void Text::setValueList(std::span<const std::optional<std::string>> values)
   {
-    if (state_->drawn.empty())
-    {
-      Internal::warnNothingDrawn(Internal::setValuesWarned.common.nothingDrawn, "setValues", "does nothing");
-      return;
-    }
+    Internal::resolveDefaults(*state_);
     if (!Internal::acceptsValues(*state_, values))
     {
       return;
     }
+    Internal::replaceValues(state_->base, values);
     for (const auto& [id, drawn] : state_->drawn)
     {
       Internal::replaceValues(*drawn, values);
@@ -831,15 +867,12 @@ namespace Teller
 
   void Text::setValueItem(int index, const std::optional<std::string>& value)
   {
-    if (state_->drawn.empty())
-    {
-      Internal::warnNothingDrawn(Internal::setValueAtWarned.common.nothingDrawn, "setValueAt", "does nothing");
-      return;
-    }
+    Internal::resolveDefaults(*state_);
     if (!Internal::acceptsValueAt(*state_, index, value))
     {
       return;
     }
+    Internal::replaceValue(state_->base, static_cast<std::size_t>(index), *value);
     for (const auto& [id, drawn] : state_->drawn)
     {
       Internal::replaceValue(*drawn, static_cast<std::size_t>(index), *value);
