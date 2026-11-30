@@ -26,6 +26,10 @@ namespace Teller
   public:
     void erase();
 
+    // draw()で出してから消していなければtrueで、setVisible(false)で見えなくしていてもtrue
+    // 使えない番号でも警告を出さずにfalseを返す
+    [[nodiscard]] bool isDrawn() const;
+
     // 寄せ方の点の位置
     // 画面の中央が0で、xは右、yは上が正
     // 番号が使えないときは0を返す
@@ -143,6 +147,10 @@ namespace Teller
 
     // 出ている全てを消す
     virtual void erase();
+
+    // 1つでも出ていればtrue
+    // 何も出ていなくても警告を出さない
+    [[nodiscard]] virtual bool isDrawn() const;
 
     // 出ている全てを動かす
     // .smooth()を付けたときは、それぞれが今の位置から同じ時間をかけて向かう

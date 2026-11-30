@@ -594,6 +594,11 @@ namespace Teller
     Internal::setOne(*state_, id_, Internal::frameSetter, frame);
   }
 
+  bool DrawnImage::isDrawn() const
+  {
+    return state_->drawn.contains(id_);
+  }
+
   int DrawnImage::getFrameCount() const
   {
     static bool warned = false;
@@ -742,6 +747,11 @@ namespace Teller
   void Image::erase()
   {
     Internal::eraseAll(*state_);
+  }
+
+  bool Image::isDrawn() const
+  {
+    return !state_->drawn.empty();
   }
 
   Change Image::setX(Pixels x)

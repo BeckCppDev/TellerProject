@@ -536,6 +536,11 @@ namespace Teller
     Internal::eraseOne(*state_, found);
   }
 
+  bool DrawnText::isDrawn() const
+  {
+    return state_->drawn.contains(id_);
+  }
+
   double DrawnText::getX() const
   {
     static bool warned = false;
@@ -743,6 +748,11 @@ namespace Teller
   void Text::erase()
   {
     Internal::eraseAll(*state_);
+  }
+
+  bool Text::isDrawn() const
+  {
+    return !state_->drawn.empty();
   }
 
   Change Text::setX(Pixels x)
