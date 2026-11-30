@@ -6,7 +6,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -134,71 +133,37 @@ namespace Teller::Internal
       return std::isfinite(number) && number >= 0.0;
     }
 
-    struct TagAlias
-    {
-      std::string_view shortName;
-      std::string_view fullName;
-    };
-
-    constexpr TagAlias tagAliases[] = {
-      { "b", "bold" },
-      { "i", "italic" },
-      { "u", "underline" },
-      { "st", "strikethrough" },
-      { "o", "outline" },
-      { "s", "speed" },
-      { "w", "wait" },
-      { "c", "color" },
-      { "e", "effect" },
-      { "sh", "shake" },
-      { "cr", "circle" },
-      { "bb", "bubble" },
-      { "af", "afterimage" },
-      { "sz", "size" },
-    };
-
-    bool isAbbreviation(std::string_view name)
-    {
-      for (const TagAlias& alias : tagAliases)
-      {
-        if (name == alias.shortName)
-        {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    // [b]を[/bold]で閉じられるよう略称を正式名称に直す
-    std::string_view fullTagName(std::string_view name)
-    {
-      for (const TagAlias& alias : tagAliases)
-      {
-        if (name == alias.shortName)
-        {
-          return alias.fullName;
-        }
-      }
-      return name;
-    }
-
     // 色の名前はTeller::Colorの定数と同じ綴り
-    struct NamedColor
+    struct ColorName
     {
       std::string_view name;
-      std::uint32_t rgb;
+      TextColor color;
     };
 
-    constexpr NamedColor namedColors[] = {
-      { "black", 0x000000 },
-      { "white", 0xFFFFFF },
-      { "red", 0xFF0000 },
-      { "green", 0x00FF00 },
-      { "blue", 0x0000FF },
-      { "yellow", 0xFFFF00 },
-      { "cyan", 0x00FFFF },
-      { "magenta", 0xFF00FF },
+    constexpr ColorName colorNames[] = {
+      { "black", { 0x000000 } },
+      { "white", { 0xFFFFFF } },
+      { "red", { 0xFF0000 } },
+      { "green", { 0x00FF00 } },
+      { "blue", { 0x0000FF } },
+      { "yellow", { 0xFFFF00 } },
+      { "cyan", { 0x00FFFF } },
+      { "magenta", { 0xFF00FF } },
+      { "rainbow", { 0xFFFFFF, true } },
     };
+
+    // 色の名前かrainbowでなければnullptr
+    const ColorName* findColorName(std::string_view text)
+    {
+      for (const ColorName& named : colorNames)
+      {
+        if (text == named.name)
+        {
+          return &named;
+        }
+      }
+      return nullptr;
+    }
 
     int hexDigit(char c)
     {
@@ -217,21 +182,13 @@ namespace Teller::Internal
       return -1;
     }
 
-    // 色の名前か#RRGGBBかrainbow
+    // 色の名前かrainbowか#RRGGBB
     bool parseColor(std::string_view text, TextColor& color)
     {
-      if (text == "rainbow")
+      if (const ColorName* named = findColorName(text))
       {
-        color = { 0xFFFFFF, true };
+        color = named->color;
         return true;
-      }
-      for (const NamedColor& named : namedColors)
-      {
-        if (text == named.name)
-        {
-          color = { named.rgb, false };
-          return true;
-        }
       }
       if (text.size() != 7 || text.front() != '#')
       {
@@ -264,11 +221,6 @@ namespace Teller::Internal
       return text;
     }
 
-    bool isAsciiLetter(char c)
-    {
-      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    }
-
     struct TagParts
     {
       std::string_view name;
@@ -277,51 +229,14 @@ namespace Teller::Internal
     };
 
     // =があれば前後で分ける
-    // 略称の直後に値を続けた[s10]は先頭の英字を名前にし、[speed10]は受け付けない
     TagParts splitTag(std::string_view body)
     {
       const std::size_t equals = body.find('=');
-      if (equals != std::string_view::npos)
+      if (equals == std::string_view::npos)
       {
-        return { body.substr(0, equals), body.substr(equals + 1), true };
+        return { body, std::string_view(), false };
       }
-      std::size_t letters = 0;
-      while (letters < body.size() && isAsciiLetter(body[letters]))
-      {
-        ++letters;
-      }
-      const std::string_view head = body.substr(0, letters);
-      if (letters < body.size() && isAbbreviation(head))
-      {
-        return { head, body.substr(letters), true };
-      }
-      return { body, std::string_view(), false };
-    }
-
-    // 縁取りのタグ1つ分
-    struct OutlineLayer
-    {
-      int width = 0;
-      TextColor color{ 0x000000 };
-    };
-
-    // 値を省略すると1px
-    // 小数は切り捨てる
-    bool readOutlineWidth(const TagParts& parts, int& width)
-    {
-      if (!parts.hasValue)
-      {
-        width = 1;
-        return true;
-      }
-      double number = 0.0;
-      std::string_view unit;
-      if (!splitValue(parts.value, number, unit) || !(unit.empty() || unit == "px") || number > maxOutline)
-      {
-        return false;
-      }
-      width = static_cast<int>(number);
-      return true;
+      return { body.substr(0, equals), body.substr(equals + 1), true };
     }
 
     // 単位は省略でき、unitが空なら単位を書けない
@@ -360,40 +275,34 @@ namespace Teller::Internal
       return items;
     }
 
-    // [effect=shake]と[shake]のどちらでも書ける演出
-    enum class EffectKind
+    // 縁取りのタグ1つ分
+    struct OutlineLayer
     {
-      shake,
-      circle,
-      bubble,
-      afterimage,
+      int width = 0;
+      TextColor color{ 0x000000 };
     };
 
-    struct EffectName
+    // 太さを省くと1pxで、小数は切り捨てる
+    // 色を省くとlayer.colorを変えない
+    bool readOutline(const TagParts& parts, OutlineLayer& layer)
     {
-      std::string_view name;
-      EffectKind kind;
-    };
-
-    // 略称はtagAliasesで正式名称に直してから引く
-    constexpr EffectName effectNames[] = {
-      { "shake", EffectKind::shake },
-      { "circle", EffectKind::circle },
-      { "bubble", EffectKind::bubble },
-      { "afterimage", EffectKind::afterimage },
-    };
-
-    bool findEffect(std::string_view fullName, EffectKind& kind)
-    {
-      for (const EffectName& effect : effectNames)
+      if (!parts.hasValue)
       {
-        if (fullName == effect.name)
-        {
-          kind = effect.kind;
-          return true;
-        }
+        layer.width = 1;
+        return true;
       }
-      return false;
+      const std::vector<std::string_view> items = splitItems(parts.value);
+      double width = 0.0;
+      if (items.size() > 2 || !readNumber(items[0], "px", false, width) || width > maxOutline)
+      {
+        return false;
+      }
+      if (items.size() == 2 && !parseColor(items[1], layer.color))
+      {
+        return false;
+      }
+      layer.width = static_cast<int>(width);
+      return true;
     }
 
     // 値を省略したときの既定値
@@ -450,6 +359,28 @@ namespace Teller::Internal
       return true;
     }
 
+    // 一番下はタグのない部分の値なので取り除かない
+    // 取り除けなければfalseを返す
+    template <class T>
+    bool popOpened(std::vector<T>& stack)
+    {
+      if (stack.size() <= 1)
+      {
+        return false;
+      }
+      stack.pop_back();
+      return true;
+    }
+
+    // 文字の色のタグ1つ分
+    struct ColorLayer
+    {
+      TextColor color;
+
+      // [color=red]ならcolor、[red]ならred
+      std::string_view closingName;
+    };
+
     struct MarkupReader
     {
       TextScript script;
@@ -458,7 +389,8 @@ namespace Teller::Internal
       // 文字を足すたびに空に戻す
       TextDelay pending;
 
-      // [/speed]で1つ前に戻せるよう積む
+      // 開いたタグの値を積み、重ねたときは内側の値を使う
+
       // 一番下は値のない要素で、フォントの速さを使うことを表す
       // 0はその部分を一度に出すことを表す
       std::vector<std::optional<double>> speeds;
@@ -471,26 +403,17 @@ namespace Teller::Internal
       int italicDepth = 0;
       int underlineDepth = 0;
       int strikethroughDepth = 0;
+      int bubbleDepth = 0;
 
       // 一番下はフォントの設定
       std::vector<OutlineLayer> outlines;
-
-      // 一番下は白
-      std::vector<TextColor> colors;
-
-      // 一番下はフォントの設定
+      std::vector<ColorLayer> colors;
       std::vector<double> sizes;
 
-      // 開いた順に並べ、[/effect]で閉じる演出を決める
-      std::vector<EffectKind> openEffects;
-
-      // 重ねたときは内側の値を使う
+      // 一番下は演出なし
       std::vector<double> shakes;
       std::vector<TextCircle> circles;
       std::vector<TextAfterimage> afterimages;
-
-      // 値を持たないので開いている数だけ数える
-      int bubbleDepth = 0;
 
       // 1文字目の前には間隔を空けない
       bool hasLetter = false;
@@ -577,122 +500,19 @@ namespace Teller::Internal
         style.strikethrough = baseStyle.strikethrough || strikethroughDepth > 0;
         style.outline = outlines.back().width;
         style.outlineColor = outlines.back().color;
-        style.color = colors.back();
+        style.color = colors.back().color;
         style.size = sizes.back();
-        style.shake = shakes.empty() ? 0.0 : shakes.back();
-        if (!circles.empty())
-        {
-          style.circle = circles.back();
-        }
+        style.shake = shakes.back();
+        style.circle = circles.back();
         if (bubbleDepth > 0)
         {
           style.bubble = bubbleCircle;
         }
-        if (!afterimages.empty())
-        {
-          style.afterimage = afterimages.back();
-        }
+        style.afterimage = afterimages.back();
         return style;
       }
 
-      // itemsは演出の名前の後ろに並べた値
-      void openEffect(EffectKind kind, const std::vector<std::string_view>& items, std::string_view body)
-      {
-        switch (kind)
-        {
-          case EffectKind::shake:
-          {
-            double amplitude = defaultShake;
-            if (items.size() > 1 || (items.size() == 1 && !readNumber(items[0], "px", false, amplitude)))
-            {
-              warnMarkup("[shake] needs a value like 3_px", body);
-              return;
-            }
-            shakes.push_back(amplitude);
-            break;
-          }
-          case EffectKind::circle:
-          {
-            TextCircle circle = defaultCircle;
-            if (!readCircle(items, circle))
-            {
-              warnMarkup("[circle] needs values like 2_px,10_deg,20_deg", body);
-              return;
-            }
-            circles.push_back(circle);
-            break;
-          }
-          case EffectKind::bubble:
-            if (!items.empty())
-            {
-              warnMarkup("[bubble] takes no value", body);
-              return;
-            }
-            ++bubbleDepth;
-            break;
-          case EffectKind::afterimage:
-          {
-            TextAfterimage look = defaultAfterimage;
-            if (!readAfterimage(items, look))
-            {
-              warnMarkup("[afterimage] needs values like 24_px,7", body);
-              return;
-            }
-            afterimages.push_back(look);
-            break;
-          }
-        }
-        openEffects.push_back(kind);
-      }
-
-      // 最後に開いたkindの演出を閉じる
-      // 開いていなければfalseを返す
-      bool closeEffect(EffectKind kind)
-      {
-        const auto found = std::find(openEffects.rbegin(), openEffects.rend(), kind);
-        if (found == openEffects.rend())
-        {
-          return false;
-        }
-        openEffects.erase(std::next(found).base());
-        switch (kind)
-        {
-          case EffectKind::shake:
-            shakes.pop_back();
-            break;
-          case EffectKind::circle:
-            circles.pop_back();
-            break;
-          case EffectKind::bubble:
-            --bubbleDepth;
-            break;
-          case EffectKind::afterimage:
-            afterimages.pop_back();
-            break;
-        }
-        return true;
-      }
-
-      // [effect=shake,3_px]の形
-      void applyEffectTag(std::string_view body, const TagParts& parts)
-      {
-        if (!parts.hasValue)
-        {
-          warnMarkup("[effect] needs an effect name like [effect=shake]", body);
-          return;
-        }
-        std::vector<std::string_view> items = splitItems(parts.value);
-        EffectKind kind{};
-        if (!findEffect(fullTagName(items.front()), kind))
-        {
-          warnMarkup("unknown effect", body);
-          return;
-        }
-        items.erase(items.begin());
-        openEffect(kind, items, body);
-      }
-
-      // 値を持たない見た目のタグでなければnullptr
+      // 値を持たないタグでなければnullptr
       int* depthOf(std::string_view name)
       {
         if (name == "bold")
@@ -710,6 +530,10 @@ namespace Teller::Internal
         if (name == "strikethrough")
         {
           return &strikethroughDepth;
+        }
+        if (name == "bubble")
+        {
+          return &bubbleDepth;
         }
         return nullptr;
       }
@@ -744,142 +568,72 @@ namespace Teller::Internal
         script.styles.push_back(currentStyle());
       }
 
+      // closingNameで閉じる色のうち最後に開いたものを取り除き、その後に開いた色は残す
+      // 見つからなければfalseを返す
+      bool closeColor(std::string_view closingName)
+      {
+        // 一番下はフォントの設定なので探さない
+        for (std::size_t index = colors.size() - 1; index > 0; --index)
+        {
+          if (colors[index].closingName == closingName)
+          {
+            colors.erase(colors.begin() + static_cast<std::ptrdiff_t>(index));
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // [color=red]は[/color]だけで、[red]は[/red]だけで閉じる
       void applyClosingTag(std::string_view body)
       {
-        const std::string_view name = fullTagName(body.substr(1));
-        if (name == "effect")
+        const std::string_view name = body.substr(1);
+        bool closed = false;
+        if (name == "color" || findColorName(name) != nullptr)
         {
-          if (openEffects.empty())
-          {
-            warnMarkup("closing tag without opening tag", body);
-            return;
-          }
-          closeEffect(openEffects.back());
-          return;
+          closed = closeColor(name);
         }
-        if (EffectKind kind{}; findEffect(name, kind))
+        else if (name == "speed")
         {
-          if (!closeEffect(kind))
-          {
-            warnMarkup("closing tag without opening tag", body);
-          }
-          return;
+          closed = popOpened(speeds);
         }
-        if (name == "speed" || name == "outline" || name == "color" || name == "size")
+        else if (name == "size")
         {
-          auto pop = [&body](auto& stack)
-          {
-            if (stack.size() > 1)
-            {
-              stack.pop_back();
-            }
-            else
-            {
-              warnMarkup("closing tag without opening tag", body);
-            }
-          };
-          if (name == "speed")
-          {
-            pop(speeds);
-          }
-          else if (name == "outline")
-          {
-            pop(outlines);
-          }
-          else if (name == "size")
-          {
-            pop(sizes);
-          }
-          else
-          {
-            pop(colors);
-          }
-          return;
+          closed = popOpened(sizes);
         }
-        if (int* depth = depthOf(name))
+        else if (name == "outline")
         {
-          if (*depth > 0)
+          closed = popOpened(outlines);
+        }
+        else if (name == "shake")
+        {
+          closed = popOpened(shakes);
+        }
+        else if (name == "circle")
+        {
+          closed = popOpened(circles);
+        }
+        else if (name == "afterimage")
+        {
+          closed = popOpened(afterimages);
+        }
+        else if (int* depth = depthOf(name))
+        {
+          closed = *depth > 0;
+          if (closed)
           {
             --*depth;
           }
-          else
-          {
-            warnMarkup("closing tag without opening tag", body);
-          }
-          return;
         }
-        if (name == "wait")
+        else
         {
-          warnMarkup("[wait] has no closing tag", body);
+          warnMarkup(name == "wait" ? "[wait] has no closing tag" : "unknown tag", body);
           return;
         }
-        warnMarkup("unknown tag", body);
-      }
-
-      // [color=green,outline=2_px]や[o2,green]で、並びは自由
-      // 縁取りのタグとして積む
-      void applyOutlineWithColor(std::string_view body)
-      {
-        bool hasOutline = false;
-        bool hasColor = false;
-        int width = 0;
-        TextColor color;
-
-        std::size_t start = 0;
-        while (start <= body.size())
+        if (!closed)
         {
-          const std::size_t comma = std::min(body.find(',', start), body.size());
-          const std::string_view item = trimSpaces(body.substr(start, comma - start));
-          start = comma + 1;
-
-          const TagParts parts = splitTag(item);
-          const std::string_view name = fullTagName(parts.name);
-          if (name == "outline")
-          {
-            if (hasOutline)
-            {
-              warnMarkup("[outline] is written twice", body);
-              return;
-            }
-            if (!readOutlineWidth(parts, width))
-            {
-              warnMarkup("[outline] needs a value like 1_px", body);
-              return;
-            }
-            hasOutline = true;
-            continue;
-          }
-
-          // 項目名のない色も受け付ける
-          const bool namedItem = name == "color";
-          TextColor parsed;
-          if ((namedItem && parts.hasValue && parseColor(parts.value, parsed)) || (!namedItem && parseColor(item, parsed)))
-          {
-            if (hasColor)
-            {
-              warnMarkup("[color] is written twice", body);
-              return;
-            }
-            hasColor = true;
-            color = parsed;
-            continue;
-          }
-          if (namedItem)
-          {
-            warnMarkup("[color] needs a color like white or #FFFFFF", body);
-            return;
-          }
-          warnMarkup("only [outline] and [color] can be joined with a comma", body);
-          return;
+          warnMarkup("closing tag without opening tag", body);
         }
-
-        if (!hasOutline)
-        {
-          warnMarkup("a tag joined with a comma needs [outline]", body);
-          return;
-        }
-        // 色を省くと外側の縁の色を引き継ぐ
-        outlines.push_back({ width, hasColor ? color : outlines.back().color });
       }
 
       // bodyは角括弧の内側
@@ -891,46 +645,41 @@ namespace Teller::Internal
           return;
         }
 
+        // 名前だけの[red]と[rainbow]
+        if (const ColorName* named = findColorName(body))
+        {
+          colors.push_back({ named->color, named->name });
+          return;
+        }
+
         const TagParts parts = splitTag(body);
-        const std::string_view name = fullTagName(parts.name);
+        const std::string_view name = parts.name;
 
-        // 演出の値のカンマを縁と色の区切りと取り違えないよう先に調べる
-        if (name == "effect")
+        if (name == "color")
         {
-          applyEffectTag(body, parts);
-          return;
-        }
-        if (EffectKind kind{}; findEffect(name, kind))
-        {
-          openEffect(kind, parts.hasValue ? splitItems(parts.value) : std::vector<std::string_view>(), body);
-          return;
-        }
-
-        if (body.find(',') != std::string_view::npos)
-        {
-          applyOutlineWithColor(body);
-          return;
-        }
-
-        if (name == "size")
-        {
-          double number = 0.0;
-          if (!parts.hasValue || !readNumber(parts.value, "px", false, number) || !(number > 0.0) || number > maxFontSize)
+          TextColor parsed;
+          if (!parts.hasValue || !parseColor(parts.value, parsed))
           {
-            warnMarkup("[size] needs a value greater than 0 like 24_px", body);
+            warnMarkup("[color] needs a color like white or #FFFFFF", body);
             return;
           }
-          sizes.push_back(number);
+          colors.push_back({ parsed, "color" });
           return;
         }
 
         if (name == "speed")
         {
+          if (parts.hasValue && parts.value == "instant")
+          {
+            speeds.push_back(0.0);
+            return;
+          }
+          // 0はFont::setSpeed()と同じく受け付けない
           double number = 0.0;
           std::string_view unit;
-          if (!parts.hasValue || !splitValue(parts.value, number, unit) || !(unit.empty() || unit == "lps"))
+          if (!parts.hasValue || !splitValue(parts.value, number, unit) || !(unit.empty() || unit == "lps") || !(number > 0.0))
           {
-            warnMarkup("[speed] needs a value like 15_lps", body);
+            warnMarkup("[speed] needs a value greater than 0 like 15_lps, or instant", body);
             return;
           }
           speeds.push_back(number);
@@ -969,37 +718,66 @@ namespace Teller::Internal
           return;
         }
 
+        if (name == "size")
+        {
+          double number = 0.0;
+          if (!parts.hasValue || !readNumber(parts.value, "px", false, number) || !(number > 0.0) || number > maxFontSize)
+          {
+            warnMarkup("[size] needs a value greater than 0 like 24_px", body);
+            return;
+          }
+          sizes.push_back(number);
+          return;
+        }
+
         if (name == "outline")
         {
-          int width = 0;
-          if (!readOutlineWidth(parts, width))
+          // 色を省くと外側の縁の色を引き継ぐ
+          OutlineLayer layer{ 0, outlines.back().color };
+          if (!readOutline(parts, layer))
           {
-            warnMarkup("[outline] needs a value like 1_px", body);
+            warnMarkup("[outline] needs a value like 2_px or 2_px,red", body);
             return;
           }
-          // 色は外側の縁の色を引き継ぐ
-          outlines.push_back({ width, outlines.back().color });
+          outlines.push_back(layer);
           return;
         }
 
-        // outlineのない[color]は文字の色
-        if (name == "color")
+        const std::vector<std::string_view> items = parts.hasValue ? splitItems(parts.value) : std::vector<std::string_view>();
+
+        if (name == "shake")
         {
-          TextColor parsed;
-          if (!parts.hasValue || !parseColor(parts.value, parsed))
+          double amplitude = defaultShake;
+          if (items.size() > 1 || (items.size() == 1 && !readNumber(items[0], "px", false, amplitude)))
           {
-            warnMarkup("[color] needs a color like white or #FFFFFF", body);
+            warnMarkup("[shake] needs a value like 3_px", body);
             return;
           }
-          colors.push_back(parsed);
+          shakes.push_back(amplitude);
           return;
         }
 
-        // 略称の[green]と[#00FF00]と[rainbow]
-        // 閉じるのは[/color]か[/c]だけ
-        if (TextColor parsed; parseColor(body, parsed))
+        if (name == "circle")
         {
-          colors.push_back(parsed);
+          TextCircle circle = defaultCircle;
+          if (!readCircle(items, circle))
+          {
+            warnMarkup("[circle] needs values like 2_px,10_deg,20_deg", body);
+            return;
+          }
+          circles.push_back(circle);
+          return;
+        }
+
+        if (name == "afterimage")
+        {
+          TextAfterimage look = defaultAfterimage;
+          if (!readAfterimage(items, look))
+          {
+            warnMarkup("[afterimage] needs values like 24_px,7", body);
+            return;
+          }
+          afterimages.push_back(look);
           return;
         }
 
@@ -1014,7 +792,7 @@ namespace Teller::Internal
           return;
         }
 
-        // 未対応のタグは読み飛ばす
+        // 知らないタグは読み飛ばす
         warnMarkup("unknown tag", body);
       }
     };
@@ -1026,8 +804,11 @@ namespace Teller::Internal
     reader.speeds.push_back(std::nullopt);
     reader.baseStyle = baseStyle;
     reader.outlines.push_back({ baseStyle.outline, baseStyle.outlineColor });
-    reader.colors.push_back(baseStyle.color);
+    reader.colors.push_back({ baseStyle.color, std::string_view() });
     reader.sizes.push_back(baseStyle.size);
+    reader.shakes.push_back(0.0);
+    reader.circles.push_back(TextCircle{});
+    reader.afterimages.push_back(TextAfterimage{});
     reader.markup = text;
     reader.values = values;
 
