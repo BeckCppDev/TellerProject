@@ -3,7 +3,6 @@
 
 #include <Teller/Asset/Asset.hpp>
 #include <Teller/Asset/AssetPath.hpp>
-#include <Teller/Asset/Font.hpp>
 #include <Teller/Asset/Sound.hpp>
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Graphics/Image.hpp>
@@ -15,15 +14,16 @@
 #include <Teller/Random/Randomizer.hpp>
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Smooth/Easing.hpp>
-#include <Teller/Smooth/Progress.hpp>
+#include <Teller/Text/Font.hpp>
+#include <Teller/Text/Text.hpp>
 #include <Teller/Units/Anchor.hpp>
 #include <Teller/Units/Color.hpp>
 #include <Teller/Units/Degrees.hpp>
 #include <Teller/Units/FramesPerSecond.hpp>
+#include <Teller/Units/Instant.hpp>
 #include <Teller/Units/LettersPerSecond.hpp>
 #include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Number.hpp>
 #include <Teller/Units/Pixels.hpp>
-#include <Teller/Units/Position.hpp>
 #include <Teller/Units/Time.hpp>
 #include <Teller/Window/Window.hpp>

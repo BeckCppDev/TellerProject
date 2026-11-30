@@ -18,9 +18,6 @@ namespace Teller::Internal
 {
   namespace
   {
-    // draw()を呼んだ順の通し番号
-    std::uint64_t drawSequence = 0;
-
     // 番号付きと番号なしの同じ名前のセッターで共有し、理由ごとに1回だけ警告する
     struct SetterWarned
     {
@@ -175,7 +172,7 @@ namespace Teller::Internal
     {
       if (const std::shared_ptr<LayerState> layer = state.layerState.lock())
       {
-        std::erase(layer->drawn, found->second.get());
+        std::erase(layer->drawn, LayerItem(found->second.get()));
       }
       state.drawn.erase(found);
     }
@@ -184,9 +181,11 @@ namespace Teller::Internal
     {
       if (const std::shared_ptr<LayerState> layer = state.layerState.lock())
       {
-        std::erase_if(layer->drawn, [&state](const DrawnImageState* drawn)
+        // 同じ層に並んでいる文は残す
+        std::erase_if(layer->drawn, [&state](const LayerItem& item)
         {
-          return drawn->owner == &state;
+          const DrawnImageState* const* image = std::get_if<DrawnImageState*>(&item);
+          return image != nullptr && (*image)->owner == &state;
         });
       }
       state.drawn.clear();
@@ -733,7 +732,7 @@ namespace Teller
       return -1;
     }
 
-    auto drawn = std::make_unique<Internal::DrawnImageState>(state, Internal::drawSequence++);
+    auto drawn = std::make_unique<Internal::DrawnImageState>(state, Internal::nextDrawSequence());
     layer->drawn.push_back(drawn.get());
     const int id = state.nextId++;
     state.drawn.emplace(id, std::move(drawn));

@@ -1,5 +1,6 @@
 #include <Graphics/DrawBus.hpp>
 #include <Graphics/LayerState.hpp>
+#include <Text/TextState.hpp>
 
 #include <utility>
 #include <vector>
@@ -53,13 +54,10 @@ namespace Teller::Internal
   void rememberDrawn()
   {
     rememberLayerLooks();
+    rememberTextLooks();
     for (DrawTarget* target : targets())
     {
       target->rememberValues();
     }
-  }
-
-  void publishDraw(DrawMessage)
-  {
   }
 }

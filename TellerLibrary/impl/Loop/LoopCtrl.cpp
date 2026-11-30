@@ -5,6 +5,7 @@
 #include <Input/InputBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Smooth/Transition.hpp>
+#include <Text/TextState.hpp>
 #include <Window/WindowInternal.hpp>
 
 #include <SDL3/SDL.h>
@@ -252,6 +253,9 @@ namespace Teller
     Internal::rememberDrawn();
 
     Internal::advanceTransitions();
+
+    // 文字送りも処理の周期ごとに1回分進める
+    Internal::advanceTexts();
     ++Internal::clockState.frames;
     Internal::processEvents();
     Internal::commitInputs();

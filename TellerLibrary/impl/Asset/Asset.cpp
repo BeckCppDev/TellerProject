@@ -1,7 +1,6 @@
 #include <Teller/Asset/Asset.hpp>
 
 #include <Asset/AssetFiles.hpp>
-#include <Asset/FontData.hpp>
 #include <Audio/AudioBus.hpp>
 
 #include <SDL3/SDL.h>
@@ -14,8 +13,7 @@ namespace Teller::Internal
 {
   struct AssetState
   {
-    // キーは、書かれたパスをfont()やaudio()を書いたcppのフォルダで補ったもの
-    std::unordered_map<std::string, std::shared_ptr<FontData>> fonts;
+    // キーは、書かれたパスをaudio()を書いたcppのフォルダで補ったもの
     std::unordered_map<std::string, std::shared_ptr<SoundData>> sounds;
   };
 
@@ -85,26 +83,6 @@ namespace Teller
       state_.reset(new Internal::AssetState);
     }
     return *state_;
-  }
-
-  Font Asset::font(AssetPath path)
-  {
-    return font(FontConfig{ .path = path });
-  }
-
-  // グローバル変数の初期化で呼ばれるのでファイルには触らない
-  Font Asset::font(FontConfig config)
-  {
-    const Internal::WrittenPath written = Internal::toWrittenPath(config.path);
-
-    auto& fonts = state().fonts;
-    auto found = fonts.find(written.key);
-    if (found == fonts.end())
-    {
-      const auto data = std::make_shared<Internal::FontData>(this, written.writtenPath, written.sourceDirectory);
-      found = fonts.emplace(written.key, data).first;
-    }
-    return Font(found->second, config);
   }
 
   Sound Asset::audio(AssetPath path)

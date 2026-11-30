@@ -92,4 +92,10 @@ namespace Teller
     }
     smooth(time, static_cast<Easing>(easingId));
   }
+
+  // 時間0の.smooth()と同じ扱いにして、警告の出し方もそろえる
+  void Change::smooth(Instant)
+  {
+    smooth(Seconds(0), Easing::linear);
+  }
 }

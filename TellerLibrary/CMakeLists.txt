@@ -9,7 +9,6 @@ target_sources(TellerLibrary
       src/Teller.hpp
       src/Teller/Asset/Asset.hpp
       src/Teller/Asset/AssetPath.hpp
-      src/Teller/Asset/Font.hpp
       src/Teller/Asset/Sound.hpp
       src/Teller/Audio/Audio.hpp
       src/Teller/Graphics/Image.hpp
@@ -21,17 +20,18 @@ target_sources(TellerLibrary
       src/Teller/Random/Randomizer.hpp
       src/Teller/Smooth/Change.hpp
       src/Teller/Smooth/Easing.hpp
-      src/Teller/Smooth/Progress.hpp
+      src/Teller/Text/Font.hpp
+      src/Teller/Text/Text.hpp
       src/Teller/Units/Anchor.hpp
       src/Teller/Units/Color.hpp
       src/Teller/Units/Degrees.hpp
       src/Teller/Units/FramesPerSecond.hpp
+      src/Teller/Units/Instant.hpp
       src/Teller/Units/LettersPerSecond.hpp
       src/Teller/Units/Literals.hpp
       src/Teller/Units/NoLimit.hpp
       src/Teller/Units/Number.hpp
       src/Teller/Units/Pixels.hpp
-      src/Teller/Units/Position.hpp
       src/Teller/Units/Time.hpp
       src/Teller/Window/Window.hpp
 )
@@ -41,8 +41,6 @@ target_sources(TellerLibrary
   PRIVATE
     impl/Asset/Asset.cpp
     impl/Asset/AssetFiles.hpp
-    impl/Asset/Font.cpp
-    impl/Asset/FontData.hpp
     impl/Audio/Audio.cpp
     impl/Audio/AudioBus.cpp
     impl/Audio/AudioBus.hpp
@@ -63,10 +61,15 @@ target_sources(TellerLibrary
     impl/Smooth/Change.cpp
     impl/Smooth/Transition.cpp
     impl/Smooth/Transition.hpp
+    impl/Text/Font.cpp
     impl/Text/FontFile.cpp
     impl/Text/FontFile.hpp
+    impl/Text/FontState.hpp
+    impl/Text/Text.cpp
+    impl/Text/TextLayout.cpp
     impl/Text/TextMarkup.cpp
     impl/Text/TextMarkup.hpp
+    impl/Text/TextState.hpp
     impl/Units/ColorAccess.hpp
     impl/Units/TruncatedPixels.hpp
     impl/Window/Window.cpp

@@ -3,9 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
-#include <cstdint>
 #include <filesystem>
-#include <memory>
 
 // LoopCtrl::update()がdeliverDraw()で、開いている全てのWindowに層を描かせる
 // 描画の周期が処理の周期より速いときは、前の周期の値と今の値を補間して処理1回の間に何回か描く
@@ -58,7 +56,7 @@ namespace Teller::Internal
   void deliverDraw(double alpha);
 
   // LoopCtrl::update()が処理の周期の終わりに呼ぶ
-  // 開いていないWindowの層の画像も覚える
+  // 開いていないWindowの層の画像と文も覚える
   void rememberDrawn();
 
   // alphaが1なら誤差なく今の値を返す
@@ -72,21 +70,4 @@ namespace Teller::Internal
   {
     return now - std::remainder(now - previous, 360.0) * (1.0 - alpha);
   }
-
-  // 作り直し前のFontが作る描く指示
-  struct DrawMessage
-  {
-    std::shared_ptr<const ImageData> image;
-    double x;
-    double y;
-
-    // 画像に掛ける0xRRGGBBの色で、白なら元の色のまま
-    std::uint32_t tint = 0xFFFFFF;
-
-    // 不透明度で、255なら元の濃さのまま
-    std::uint8_t alpha = 255;
-  };
-
-  // 文字を層に描く仕組みがまだないので捨てる
-  void publishDraw(DrawMessage message);
 }

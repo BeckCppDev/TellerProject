@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <unordered_set>
@@ -113,22 +114,6 @@ namespace Teller::Internal
       (void)reason;
       (void)tag;
 #endif
-    }
-
-    // 0以下と無限大は間隔なし
-    // 丸めると誤差が積み重なり、割り切れる速さでも1フレーム遅れるので切り捨てる
-    std::int64_t letterInterval(double lps)
-    {
-      if (!(lps > 0.0) || !std::isfinite(lps))
-      {
-        return 0;
-      }
-      const double interval = static_cast<double>(nanosecondsPerSecond) / lps;
-      if (interval >= static_cast<double>(maxNanoseconds))
-      {
-        return maxNanoseconds;
-      }
-      return static_cast<std::int64_t>(interval);
     }
 
     // 1.5_secを1.5とsecに分ける
@@ -468,11 +453,15 @@ namespace Teller::Internal
     struct MarkupReader
     {
       TextScript script;
-      TextMoment cursor;
+
+      // 次の文字の前に入れる[wait]の合計
+      // 文字を足すたびに空に戻す
+      TextDelay pending;
 
       // [/speed]で1つ前に戻せるよう積む
-      // 一番下はフォントの.speed
-      std::vector<std::int64_t> intervals;
+      // 一番下は値のない要素で、フォントの速さを使うことを表す
+      // 0はその部分を一度に出すことを表す
+      std::vector<std::optional<double>> speeds;
 
       // フォントの設定
       TextStyle baseStyle;
@@ -731,17 +720,27 @@ namespace Teller::Internal
         {
           return;
         }
-        // 改行は時間を使わない
+        // 改行は間隔を空けない
+        TextDelay delay = pending;
+        pending = TextDelay{};
         if (letter != U'\n')
         {
           if (hasLetter)
           {
-            cursor.nanoseconds = addClamped(cursor.nanoseconds, intervals.back(), maxNanoseconds);
+            if (speeds.back().has_value())
+            {
+              delay.pace = TextPace::tagged;
+              delay.lettersPerSecond = *speeds.back();
+            }
+            else
+            {
+              delay.pace = TextPace::font;
+            }
           }
           hasLetter = true;
         }
         script.letters.push_back(letter);
-        script.appearAt.push_back(cursor);
+        script.delays.push_back(delay);
         script.styles.push_back(currentStyle());
       }
 
@@ -781,7 +780,7 @@ namespace Teller::Internal
           };
           if (name == "speed")
           {
-            pop(intervals);
+            pop(speeds);
           }
           else if (name == "outline")
           {
@@ -934,7 +933,7 @@ namespace Teller::Internal
             warnMarkup("[speed] needs a value like 15_lps", body);
             return;
           }
-          intervals.push_back(letterInterval(number));
+          speeds.push_back(number);
           return;
         }
 
@@ -951,7 +950,7 @@ namespace Teller::Internal
           {
             const double scaled = number * (unit == "ms" ? 1'000'000.0 : 1'000'000'000.0);
             const std::int64_t nanoseconds = scaled >= static_cast<double>(maxNanoseconds) ? maxNanoseconds : std::llround(scaled);
-            cursor.nanoseconds = addClamped(cursor.nanoseconds, nanoseconds, maxNanoseconds);
+            pending.waitNanoseconds = addClamped(pending.waitNanoseconds, nanoseconds, maxNanoseconds);
             return;
           }
           if (unit == "frames")
@@ -963,7 +962,7 @@ namespace Teller::Internal
               return;
             }
             const std::int64_t frames = number >= static_cast<double>(maxFrames) ? maxFrames : static_cast<std::int64_t>(number);
-            cursor.frames = addClamped(cursor.frames, frames, maxFrames);
+            pending.waitFrames = addClamped(pending.waitFrames, frames, maxFrames);
             return;
           }
           warnMarkup("[wait] needs a value like 1_sec, 500_ms or 10_frames", body);
@@ -1021,10 +1020,10 @@ namespace Teller::Internal
     };
   }
 
-  TextScript parseTextMarkup(std::string_view text, double speed, const TextStyle& baseStyle, std::span<const TextValue> values, bool checkValueCount)
+  TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const TextValue> values, bool checkValueCount)
   {
     MarkupReader reader;
-    reader.intervals.push_back(letterInterval(speed));
+    reader.speeds.push_back(std::nullopt);
     reader.baseStyle = baseStyle;
     reader.outlines.push_back({ baseStyle.outline, baseStyle.outlineColor });
     reader.colors.push_back(baseStyle.color);
@@ -1090,7 +1089,7 @@ namespace Teller::Internal
       warnMarkup("the number of {} and the number of values do not match", text);
     }
 
-    reader.script.end = reader.cursor;
+    reader.script.end = reader.pending;
     return reader.script;
   }
 
@@ -1103,15 +1102,25 @@ namespace Teller::Internal
     return std::min(size, maxFontSize);
   }
 
-  std::uint64_t momentToFrames(const TextMoment& moment, int fps)
+  double delayFrames(const TextDelay& delay, double fontSpeed, int fps)
   {
-    const std::uint64_t rate = fps > 0 ? static_cast<std::uint64_t>(fps) : 1;
+    const double rate = fps > 0 ? static_cast<double>(fps) : 1.0;
+    double frames = static_cast<double>(delay.waitFrames) + static_cast<double>(delay.waitNanoseconds) * rate / static_cast<double>(nanosecondsPerSecond);
 
-    // 桁あふれを防ぐため秒の整数部と端数に分けて掛け、切り上げる
-    const auto nanoseconds = static_cast<std::uint64_t>(moment.nanoseconds);
-    const std::uint64_t wholeSeconds = nanoseconds / nanosecondsPerSecond;
-    const std::uint64_t restScaled = nanoseconds % nanosecondsPerSecond * rate;
-    const std::uint64_t framesFromSeconds = wholeSeconds * rate + restScaled / nanosecondsPerSecond + (restScaled % nanosecondsPerSecond != 0 ? 1 : 0);
-    return framesFromSeconds + static_cast<std::uint64_t>(moment.frames);
+    // 1秒にlps文字なら、1文字の間隔は処理の周期rate / lps回分
+    double lettersPerSecond = 0.0;
+    if (delay.pace == TextPace::font)
+    {
+      lettersPerSecond = fontSpeed;
+    }
+    else if (delay.pace == TextPace::tagged)
+    {
+      lettersPerSecond = delay.lettersPerSecond;
+    }
+    if (lettersPerSecond > 0.0 && std::isfinite(lettersPerSecond))
+    {
+      frames += rate / lettersPerSecond;
+    }
+    return frames;
   }
 }

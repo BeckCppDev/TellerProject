@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <variant>
 
 // Windows.hのマクロに書き換えられることを防ぐため、maxとminに括弧を付けること
 
@@ -391,24 +392,6 @@ namespace Teller::Internal
       return static_cast<double>(ColorAccess::toRgb(state.settings.backgroundColor));
     }
 
-    // 0xRRGGBBのまま補間すると色が崩れるので、赤、緑、青ごとに補間する
-    double mixColor(double from, double to, double progress)
-    {
-      const auto fromRgb = static_cast<std::uint32_t>(from);
-      const auto toRgb = static_cast<std::uint32_t>(to);
-      std::uint32_t mixed = 0;
-      // 16は赤、8は緑、0は青の位置
-      for (int shift = 16; shift >= 0; shift -= 8)
-      {
-        const double start = static_cast<double>((fromRgb >> shift) & 0xFFu);
-        const double end = static_cast<double>((toRgb >> shift) & 0xFFu);
-        // outBackでは0から255の外に出る
-        const long channel = std::clamp(std::lround(start + (end - start) * progress), 0L, 255L);
-        mixed |= static_cast<std::uint32_t>(channel) << shift;
-      }
-      return static_cast<double>(mixed);
-    }
-
     void applyBackgroundColor(WindowState& state, double rgb)
     {
       // 描くたびにこの値で塗る
@@ -753,7 +736,7 @@ namespace Teller::Internal
     Transition::Handlers makeColorHandlers(WindowState& state)
     {
       Transition::Handlers handlers = makeRealHandlers(state, readBackgroundColor, applyBackgroundColor);
-      handlers.mix = mixColor;
+      handlers.mix = mixRgb;
       return handlers;
     }
 
@@ -839,6 +822,28 @@ namespace Teller::Internal
       SDL_RenderTextureRotated(state.renderer, texture, nullptr, &destination, look.rotation, &pivot, static_cast<SDL_FlipMode>(flip));
     }
 
+    // 文字の絵は白なので、描くたびに色と濃さを掛ける
+    void renderText(WindowState& state, const TextToRender& text, double centerX, double centerY)
+    {
+      for (const GlyphQuad& quad : glyphQuads(text, centerX, centerY))
+      {
+        if (quad.width <= 0.0f || quad.height <= 0.0f)
+        {
+          continue;
+        }
+        SDL_Texture* texture = textureOf(state, *quad.image);
+        if (texture == nullptr)
+        {
+          continue;
+        }
+        // テクスチャは同じ文字を描く全ての文で共有するので、描くたびに入れ直す
+        SDL_SetTextureColorMod(texture, static_cast<Uint8>(quad.rgb >> 16), static_cast<Uint8>(quad.rgb >> 8), static_cast<Uint8>(quad.rgb));
+        SDL_SetTextureAlphaMod(texture, quad.alpha);
+        const SDL_FRect destination{ quad.left, quad.top, quad.width, quad.height };
+        SDL_RenderTexture(state.renderer, texture, nullptr, &destination);
+      }
+    }
+
     WindowState* findState(SDL_WindowID id)
     {
       SDL_Window* handle = SDL_GetWindowFromID(id);
@@ -893,7 +898,7 @@ namespace Teller::Internal
     {
       screenWidth = static_cast<int>(std::lround(interpolate(previousGameWidth, gameWidth, alpha)));
       screenHeight = static_cast<int>(std::lround(interpolate(previousGameHeight, gameHeight, alpha)));
-      const double rgb = mixColor(static_cast<double>(ColorAccess::toRgb(previousBackgroundColor)), static_cast<double>(ColorAccess::toRgb(background)), alpha);
+      const double rgb = mixRgb(static_cast<double>(ColorAccess::toRgb(previousBackgroundColor)), static_cast<double>(ColorAccess::toRgb(background)), alpha);
       background = ColorAccess::fromRgb(static_cast<std::uint32_t>(rgb));
     }
 
@@ -928,9 +933,17 @@ namespace Teller::Internal
       {
         continue;
       }
-      for (const ImageToRender& image : drawingOrder(*layer, alpha))
+      // 画像と文は、同じ層の中で重なる順に混ぜて描く
+      for (const ItemToRender& item : drawingOrder(*layer, alpha))
       {
-        renderImage(*this, image, centerX, centerY);
+        if (const ImageToRender* image = std::get_if<ImageToRender>(&item.item))
+        {
+          renderImage(*this, *image, centerX, centerY);
+        }
+        else
+        {
+          renderText(*this, std::get<TextToRender>(item.item), centerX, centerY);
+        }
       }
     }
 

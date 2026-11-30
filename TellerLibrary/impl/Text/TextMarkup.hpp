@@ -1,22 +1,27 @@
 #pragma once
 
-#include <Teller/Asset/Font.hpp>
-
 #include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// 文字列の中の角括弧のタグを読み、どの文字をいつ出すかを決める
+// 文字列の中の角括弧のタグを読み、どの文字をどれだけ待ってから出すかを決める
 namespace Teller::Internal
 {
-  // 文の最初のshow()から数えた時刻
-  // 秒とフレーム数の待ちを別々に持ち、logicのfpsでフレームに直す
-  struct TextMoment
+  // {}に入れる値
+  // 色はタグの中にだけ入れるので文字にしない
+  struct TextValue
   {
-    std::int64_t nanoseconds = 0;
-    std::int64_t frames = 0;
+    // isColorがtrueの間は使わない
+    std::string text;
+
+    bool isColor = false;
+
+    // 0xRRGGBB
+    std::uint32_t rgb = 0;
+
+    [[nodiscard]] bool operator==(const TextValue&) const = default;
   };
 
   // 文字の絵の大きさが桁あふれしないよう縁の太さと文字の大きさを抑える
@@ -35,8 +40,10 @@ namespace Teller::Internal
     // 0xRRGGBB
     std::uint32_t rgb = 0xFFFFFF;
 
-    // trueなら描く周期ごとに色が変わり、rgbは使わない
+    // trueなら時間とともに色が変わり、rgbは使わない
     bool rainbow = false;
+
+    [[nodiscard]] bool operator==(const TextColor&) const = default;
   };
 
   // 本家の揺れの40から43番と同じく、円周上の点の分だけ文字をずらす
@@ -48,7 +55,7 @@ namespace Teller::Internal
     // 度数で、1文字ごとの角度のずれ
     double letterStep = 0.0;
 
-    // 度数で、演出の1周期ごとに回る角度
+    // 度数で、処理の周期1回ごとに回る角度
     double turn = 0.0;
   };
 
@@ -89,37 +96,60 @@ namespace Teller::Internal
     TextAfterimage afterimage;
   };
 
-  // タグを取り除いた文と各文字が出る時刻
+  // 前の文字から空ける間隔を、どの速さで決めるか
+  enum class TextPace
+  {
+    // 間隔を空けない(1文字目と改行)
+    none,
+
+    // フォントの文字送りの速さで決める
+    // フォントの速さは文字を出すたびに読み直すので、途中で変えても反映される
+    font,
+
+    // [speed]のタグの速さで決める
+    tagged,
+  };
+
+  // 1文字が出るまでの待ち
+  // 待ちは「直前の[wait]の合計」と「前の文字からの間隔」を足したもの
+  struct TextDelay
+  {
+    // [wait=1_sec]や[wait=500_ms]の合計
+    std::int64_t waitNanoseconds = 0;
+
+    // [wait=10_frames]の合計で、処理の周期で数える
+    std::int64_t waitFrames = 0;
+
+    TextPace pace = TextPace::none;
+
+    // paceがtaggedのときの1秒あたりの文字数で、0なら間隔を空けない
+    double lettersPerSecond = 0.0;
+  };
+
+  // タグを取り除いた文と、各文字が出るまでの待ち
   struct TextScript
   {
     // 改行は\nのまま入り、\rは取り除く
     std::u32string letters;
 
-    // lettersと同じ並びで、後ろほど遅いか同じ
-    std::vector<TextMoment> appearAt;
+    // lettersと同じ並び
+    std::vector<TextDelay> delays;
 
     // lettersと同じ並び
     std::vector<TextStyle> styles;
 
-    // 最後の文字と、その後ろの[wait]が終わる時刻
-    TextMoment end;
+    // 最後の文字の後ろにある[wait]
+    // これを待ち終えると文字送りが終わったことになる
+    TextDelay end;
   };
 
-  // Font::text()に渡した文字列とフォントの設定
-  // {}の値が変わるたびに読み直す
-  struct TextSource
-  {
-    std::string markup;
-    double speed = 0.0;
-    TextStyle baseStyle;
-  };
-
-  // speedは1秒あたりの文字数で、0以下なら一度に出す
   // baseStyleはタグのない部分の見た目
   // valuesは{}に出てきた順に入れる
   // checkValueCountがtrueなら{}と値の数の食い違いを警告する
-  [[nodiscard]] TextScript parseTextMarkup(std::string_view text, double speed, const TextStyle& baseStyle, std::span<const TextValue> values = {}, bool checkValueCount = false);
+  [[nodiscard]] TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const TextValue> values = {}, bool checkValueCount = false);
 
-  // 最初のshow()を0として、その時刻に達する最初のフレームを返す
-  [[nodiscard]] std::uint64_t momentToFrames(const TextMoment& moment, int fps);
+  // delayを待ち終えるのに要る処理の周期の数で、小数になることがある
+  // fontSpeedはフォントの文字送りの速さ(1秒あたりの文字数)で、0なら間隔を空けない
+  // fpsは処理の周期
+  [[nodiscard]] double delayFrames(const TextDelay& delay, double fontSpeed, int fps);
 }

@@ -5,6 +5,7 @@
 namespace Teller
 {
   class Image;
+  class Text;
   class Window;
 
   namespace Internal
@@ -12,7 +13,7 @@ namespace Teller
     struct LayerState;
   }
 
-  // 層の中で、出ている画像を重ねる順
+  // 層の中で、出ている画像と文を重ねる順
   enum class Order
   {
     // yが小さいもの(画面の下にあるもの)ほど手前に描く
@@ -23,7 +24,7 @@ namespace Teller
     byDraw,
   };
 
-  // 画像を描く層
+  // 画像と文を描く層
   // 同じWindowにつないだ層は、作った順に奥から重なる
   // 別々のcppのグローバル変数の層は作られる順が決まらないので、思った順に重ならないことがある
   class Layer
@@ -33,7 +34,7 @@ namespace Teller
     explicit Layer(const Window& window);
     virtual ~Layer();
 
-    // 層の中の画像が参照するので、コピーと移動を禁止する
+    // 層の中の画像と文が参照するので、コピーと移動を禁止する
     Layer(const Layer&) = delete;
     Layer& operator=(const Layer&) = delete;
 
@@ -43,8 +44,9 @@ namespace Teller
 
   private:
     friend class Image;
+    friend class Text;
 
-    // Imageにはweak_ptrで渡し、層の破棄を知らせる
+    // ImageとTextにはweak_ptrで渡し、層の破棄を知らせる
     std::shared_ptr<Internal::LayerState> state_;
   };
 }

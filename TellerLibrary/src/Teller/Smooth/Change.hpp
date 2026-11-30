@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Teller/Smooth/Easing.hpp>
+#include <Teller/Units/Instant.hpp>
 #include <Teller/Units/Time.hpp>
 
 #include <vector>
@@ -42,6 +43,10 @@ namespace Teller
 
     // 存在しない番号はlinearとして扱う
     void smooth(Seconds time, int easingId);
+
+    // 時間をかけずにすぐ反映する
+    // .smooth(0)と同じで、LoopCtrlがないときは警告を出して何もしない
+    void smooth(Instant);
 
   private:
     std::vector<Internal::Transition*> transitions_;

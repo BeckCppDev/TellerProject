@@ -3,6 +3,7 @@
 #include <Graphics/LayerState.hpp>
 
 #include <algorithm>
+#include <optional>
 
 namespace Teller::Internal
 {
@@ -15,11 +16,20 @@ namespace Teller::Internal
       return *instance;
     }
 
+    // draw()を呼んだ順の通し番号
+    std::uint64_t drawSequence = 0;
+
     // Order::byYで比べる中央下の点のy
     // 回し続けている画像の重なる順が入れ替わり続けないよう、回転は含めない
     double bottomOf(const ImageToRender& image)
     {
       return image.look.y - (1.0 - anchorRatio(image.drawn->anchor).y) * scaledHeight(*image.drawn, image.look);
+    }
+
+    // 文は、寄せ方の点から文全体を囲む箱の中央下の点を求める
+    double bottomOf(const TextLook& look)
+    {
+      return look.y - (1.0 - anchorRatio(look.anchor).y) * look.height;
     }
   }
 
@@ -39,14 +49,31 @@ namespace Teller::Internal
     return layers();
   }
 
-  std::vector<ImageToRender> drawingOrder(const LayerState& layer, double alpha)
+  std::uint64_t nextDrawSequence()
+  {
+    return drawSequence++;
+  }
+
+  std::vector<ItemToRender> drawingOrder(const LayerState& layer, double alpha)
   {
     // 描く値は並べ替える前に1回だけ求める
-    std::vector<ImageToRender> order;
+    std::vector<ItemToRender> order;
     order.reserve(layer.drawn.size());
-    for (const DrawnImageState* drawn : layer.drawn)
+    for (const LayerItem& item : layer.drawn)
     {
-      order.push_back({ .drawn = drawn, .look = lookAt(*drawn, alpha) });
+      if (const DrawnImageState* const* image = std::get_if<DrawnImageState*>(&item))
+      {
+        const ImageToRender render{ .drawn = *image, .look = lookAt(**image, alpha) };
+        order.push_back({ .item = render, .bottom = bottomOf(render), .sequence = (*image)->sequence });
+        continue;
+      }
+      const DrawnTextState* text = std::get<DrawnTextState*>(item);
+      const std::optional<TextLook> look = lookAt(*text, alpha);
+      if (!look)
+      {
+        continue;
+      }
+      order.push_back({ .item = TextToRender{ .drawn = text, .look = *look }, .bottom = bottomOf(*look), .sequence = text->sequence });
     }
 
     if (layer.order == Order::byDraw)
@@ -56,15 +83,13 @@ namespace Teller::Internal
 
     // yが大きいものから描き、yが同じならdraw()を呼んだ順に描く
     // 通しの番号は重ならないので、並びは毎回同じになる
-    std::ranges::sort(order, [](const ImageToRender& a, const ImageToRender& b)
+    std::ranges::sort(order, [](const ItemToRender& a, const ItemToRender& b)
     {
-      const double aBottom = bottomOf(a);
-      const double bBottom = bottomOf(b);
-      if (aBottom != bBottom)
+      if (a.bottom != b.bottom)
       {
-        return aBottom > bBottom;
+        return a.bottom > b.bottom;
       }
-      return a.drawn->sequence < b.drawn->sequence;
+      return a.sequence < b.sequence;
     });
     return order;
   }
@@ -73,10 +98,13 @@ namespace Teller::Internal
   {
     for (LayerState* layer : layers())
     {
-      for (DrawnImageState* drawn : layer->drawn)
+      for (const LayerItem& item : layer->drawn)
       {
-        drawn->previous = currentLook(*drawn);
-        drawn->hasPrevious = true;
+        if (DrawnImageState* const* image = std::get_if<DrawnImageState*>(&item))
+        {
+          (*image)->previous = currentLook(**image);
+          (*image)->hasPrevious = true;
+        }
       }
     }
   }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Teller/Asset/AssetPath.hpp>
-#include <Teller/Asset/Font.hpp>
 #include <Teller/Asset/Sound.hpp>
 
 #include <memory>
@@ -19,29 +18,23 @@ namespace Teller
     };
   }
 
-  // フォントと音をまとめて持つ
+  // 音をまとめて持つ
   // 指定したアセットはこのインスタンスの破棄とともに全て消える
   // 鳴らすにはAudio::subscribe()で購読する
   class Asset
   {
   public:
-    // 定数初期化にして、別のcppのグローバル変数の初期化からもfont()を呼べるようにする
+    // 定数初期化にして、別のcppのグローバル変数の初期化からもaudio()を呼べるようにする
     constexpr Asset() noexcept = default;
     virtual ~Asset();
 
     Asset(const Asset&) = delete;
     Asset& operator=(const Asset&) = delete;
 
-    // フォントを指定する
-    // ファイルはFont::load()か文の最初のshow()で読む
-    // 相対パスは実行ファイルの隣、font()を書いたcppの位置の順に探す
-    // 同じパスは同じフォントを指す
-    virtual Font font(AssetPath path);
-    virtual Font font(FontConfig config);
-
     // 音を指定する
     // ファイルはSound::load()か最初のSound::play()で読む
-    // パスの扱いはfont()と同じ
+    // 相対パスは実行ファイルの隣、audio()を書いたcppの位置の順に探す
+    // 同じパスは同じ音を指す
     virtual Sound audio(AssetPath path);
     virtual Sound audio(SoundConfig config);
 
