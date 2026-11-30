@@ -68,10 +68,12 @@ namespace Teller::Internal
     double height = 0.0;
   };
 
-  // フォントの設定1つ分の、読んだ文字列と並べ方
+  // フォントの設定と{}の値の組1つ分の、読んだ文字列と並べ方
+  // 同じ組になる出したものどうしで共有する
   struct TextLayoutEntry
   {
     FontLook look;
+    std::vector<std::string> values;
     TextScript script;
 
     // 折り返す幅ごとの並べ方で、キーに値がないものは折り返さない並べ方
@@ -107,6 +109,14 @@ namespace Teller::Internal
 
     // 前の処理の周期の終わりの折り返す幅で、値がないのは折り返さないこと
     std::optional<int> previousWrapWidth;
+
+    // {}の値で、{}が出てきた順に並べる
+    std::vector<std::string> values;
+
+    // 値を変えた回数
+    // 前の処理の周期の終わりと比べ、値が変わったら文字を補間しない
+    std::uint64_t valueChanges = 0;
+    std::uint64_t previousValueChanges = 0;
 
     // 文字送り
     // 出した文字の数
@@ -153,25 +163,30 @@ namespace Teller::Internal
     // タグを含んだままの文字列
     std::string markup;
 
+    // {}の初期値
+    // 文字列を読むと警告が出ることがあるので、最初のdraw()まで読まない
+    bool defaultsResolved = false;
+    std::vector<std::string> defaults;
+
     // キーはdraw()が返した番号
     std::map<int, std::unique_ptr<DrawnTextState>> drawn;
 
     int nextId = 0;
 
-    // フォントの設定ごとの並べ方
-    // 補間で前と今の2つを使うので、処理の周期の終わりに今の設定の分だけ残す
+    // フォントの設定と{}の値の組ごとの並べ方
+    // 補間で前と今の2つを使うので、処理の周期の終わりに今の設定と出しているものの値の分だけ残す
     // 描く途中で足しても前の要素の場所が変わらないよう、unique_ptrで持つ
     // 描くときに作るので、constの文からも足せるようにする
     mutable std::vector<std::unique_ptr<TextLayoutEntry>> layouts;
   };
 
-  // lookのフォントの設定で読んだ文字列を返す
-  const TextScript& scriptFor(const TextState& text, const FontLook& look);
+  // lookのフォントの設定とvaluesの{}の値で読んだ文字列を返す
+  const TextScript& scriptFor(const TextState& text, const FontLook& look, const std::vector<std::string>& values);
 
-  // lookのフォントの設定と折り返す幅での並べ方を返す
+  // lookのフォントの設定とvaluesの{}の値と折り返す幅での並べ方を返す
   // wrapWidthに値がなければ折り返さない
   // フォントを読み込んでいないときはnullptr
-  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, std::optional<int> wrapWidth);
+  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, const std::vector<std::string>& values, std::optional<int> wrapWidth);
 
   // 出したもの1つの今の折り返す幅
   // Font::setWrap(true)のときだけ値があり、setX()の行き先と寄せ方とゲーム画面の幅から求める
@@ -192,7 +207,7 @@ namespace Teller::Internal
     Anchor anchor = Anchor::center;
 
     // 今の並べ方と、補間するときの前の並べ方
-    // 前の並べ方は、draw()した周期の間と、文字の数が変わったときはnullptr
+    // 前の並べ方は、draw()した周期の間と、{}の値か文字の数が変わったときはnullptr
     const TextLayout* now = nullptr;
     const TextLayout* previous = nullptr;
 

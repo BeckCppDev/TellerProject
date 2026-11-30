@@ -9,21 +9,6 @@
 // 文字列の中の角括弧のタグを読み、どの文字をどれだけ待ってから出すかを決める
 namespace Teller::Internal
 {
-  // {}に入れる値
-  // 色はタグの中にだけ入れるので文字にしない
-  struct TextValue
-  {
-    // isColorがtrueの間は使わない
-    std::string text;
-
-    bool isColor = false;
-
-    // 0xRRGGBB
-    std::uint32_t rgb = 0;
-
-    [[nodiscard]] bool operator==(const TextValue&) const = default;
-  };
-
   // 文字の絵の大きさが桁あふれしないよう縁の太さと文字の大きさを抑える
   constexpr int maxOutline = 1'000;
   constexpr double maxFontSize = 1'000.0;
@@ -141,12 +126,15 @@ namespace Teller::Internal
     // 最後の文字の後ろにある[wait]
     // これを待ち終えると文字送りが終わったことになる
     TextDelay end;
+
+    // {と}の間に書いた初期値を、タグの中も含めて{}が出てきた順に並べる
+    std::vector<std::string> defaults;
   };
 
   // baseStyleはタグのない部分の見た目
-  // valuesは{}に出てきた順に入れる
-  // checkValueCountがtrueなら{}と値の数の食い違いを警告する
-  [[nodiscard]] TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const TextValue> values = {}, bool checkValueCount = false);
+  // valuesは{}が出てきた順に入れる値で、足りない分は{}に書いた初期値を使う
+  // 値は文字としてそのまま入れ、タグの中では値を入れてからタグとして読む
+  [[nodiscard]] TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const std::string> values = {});
 
   // delayを待ち終えるのに要る処理の周期の数で、小数になることがある
   // fontSpeedはフォントの文字送りの速さ(1秒あたりの文字数)で、0なら間隔を空けない

@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -175,17 +176,20 @@ namespace Teller::Internal
       return Change(std::move(transitions), value);
     }
 
-    // 文字送りと演出に使う、今のフォントの設定で読んだ文字列
-    // フォントが消えた後は、最後に読んだものを使う
-    const TextScript* currentScript(const TextState& text)
+    // 文字送りと演出に使う、今のフォントの設定と出したものの{}の値で読んだ文字列
+    // フォントが消えた後は、同じ値で最後に読んだものを使う
+    const TextScript* currentScript(const TextState& text, const DrawnTextState& drawn)
     {
       if (const std::shared_ptr<FontState> font = text.fontState.lock())
       {
-        return &scriptFor(text, currentLook(*font));
+        return &scriptFor(text, currentLook(*font), drawn.values);
       }
-      if (!text.layouts.empty())
+      for (auto entry = text.layouts.rbegin(); entry != text.layouts.rend(); ++entry)
       {
-        return &text.layouts.back()->script;
+        if ((*entry)->values == drawn.values)
+        {
+          return &(*entry)->script;
+        }
       }
       return nullptr;
     }
@@ -258,7 +262,7 @@ namespace Teller::Internal
 
     void skipOne(const TextState& state, DrawnTextState& drawn)
     {
-      if (const TextScript* script = currentScript(state))
+      if (const TextScript* script = currentScript(state, drawn))
       {
         drawn.revealed = script->letters.size();
       }
@@ -272,9 +276,100 @@ namespace Teller::Internal
       drawn.revealed = 0;
       drawn.spentFrames = 0.0;
       drawn.finished = false;
-      if (const TextScript* script = currentScript(state))
+      if (const TextScript* script = currentScript(state, drawn))
       {
         proceed(drawn, *script, fontSpeedOf(state), 0.0);
+      }
+    }
+
+    // setValues()とsetValueAt()の警告
+    // 番号付きと番号なしで共有し、理由ごとに1回だけ警告する
+    struct ValueWarned
+    {
+      Warned common;
+
+      // setValues()では値の数が合わないこと、setValueAt()では{}の番号が使えないこと
+      bool wrongPlace = false;
+    };
+
+    ValueWarned setValuesWarned;
+    ValueWarned setValueAtWarned;
+
+    void warnNotFiniteValue([[maybe_unused]] bool& warned, [[maybe_unused]] const char* function)
+    {
+#ifndef NDEBUG
+      if (warned)
+      {
+        return;
+      }
+      warned = true;
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Text: %s() needs finite numbers, so nothing is changed", function);
+#endif
+    }
+
+    // 数が合わないとき、NaNと無限大があるときは、警告を出してfalseを返す
+    // 値がないものはNaNか無限大
+    bool acceptsValues(const TextState& state, std::span<const std::optional<std::string>> values)
+    {
+      if (values.size() != state.defaults.size())
+      {
+#ifndef NDEBUG
+        if (!setValuesWarned.wrongPlace)
+        {
+          setValuesWarned.wrongPlace = true;
+          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Text: setValues() was given %zu values, but the text has %zu {}, so nothing is changed", values.size(), state.defaults.size());
+        }
+#endif
+        return false;
+      }
+      const bool finite = std::ranges::all_of(values, [](const std::optional<std::string>& value)
+      {
+        return value.has_value();
+      });
+      if (!finite)
+      {
+        warnNotFiniteValue(setValuesWarned.common.notFinite, "setValues");
+      }
+      return finite;
+    }
+
+    // {}の番号が使えないとき、NaNと無限大のときは、警告を出してfalseを返す
+    bool acceptsValueAt(const TextState& state, int index, const std::optional<std::string>& value)
+    {
+      if (index < 0 || static_cast<std::size_t>(index) >= state.defaults.size())
+      {
+#ifndef NDEBUG
+        if (!setValueAtWarned.wrongPlace)
+        {
+          setValueAtWarned.wrongPlace = true;
+          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Text: setValueAt() was given the index %d, but the text has %zu {}, so nothing is changed", index, state.defaults.size());
+        }
+#endif
+        return false;
+      }
+      if (!value.has_value())
+      {
+        warnNotFiniteValue(setValueAtWarned.common.notFinite, "setValueAt");
+        return false;
+      }
+      return true;
+    }
+
+    // 変わったときだけ数え、その周期は文字を補間しない
+    void replaceValue(DrawnTextState& drawn, std::size_t index, const std::string& value)
+    {
+      if (drawn.values[index] != value)
+      {
+        drawn.values[index] = value;
+        ++drawn.valueChanges;
+      }
+    }
+
+    void replaceValues(DrawnTextState& drawn, std::span<const std::optional<std::string>> values)
+    {
+      for (std::size_t index = 0; index < values.size(); ++index)
+      {
+        replaceValue(drawn, index, *values[index]);
       }
     }
 
@@ -326,26 +421,30 @@ namespace Teller::Internal
         {
           drawn->previousWrapWidth = wrapWidthOf(*drawn, *font);
         }
+        drawn->previousValueChanges = drawn->valueChanges;
         drawn->hasPrevious = true;
       }
 
-      // 次の周期の補間で前の並べ方になる、今の設定の分だけ残す
+      // 次の周期の補間で前の並べ方になる、今の設定で出しているものの値の分だけ残す
       if (font != nullptr)
       {
         const FontLook look = currentLook(*font);
-        std::erase_if(text->layouts, [&look](const std::unique_ptr<TextLayoutEntry>& entry)
+        std::erase_if(text->layouts, [&look, text](const std::unique_ptr<TextLayoutEntry>& entry)
         {
-          return entry->look != look;
+          return entry->look != look || std::ranges::none_of(text->drawn, [&entry](const auto& drawn)
+          {
+            return drawn.second->values == entry->values;
+          });
         });
 
-        // 折り返す幅ごとの並べ方も、出しているものが使っている幅の分だけ残す
+        // 折り返す幅ごとの並べ方も、同じ値で出しているものが使っている幅の分だけ残す
         for (const std::unique_ptr<TextLayoutEntry>& entry : text->layouts)
         {
-          std::erase_if(entry->layouts, [text](const auto& layout)
+          std::erase_if(entry->layouts, [text, &entry](const auto& layout)
           {
-            return std::ranges::none_of(text->drawn, [&layout](const auto& drawn)
+            return std::ranges::none_of(text->drawn, [&layout, &entry](const auto& drawn)
             {
-              return drawn.second->previousWrapWidth == layout.first;
+              return drawn.second->values == entry->values && drawn.second->previousWrapWidth == layout.first;
             });
           });
         }
@@ -363,18 +462,57 @@ namespace Teller::Internal
       {
         continue;
       }
-      const TextScript* script = currentScript(*text);
-      if (script == nullptr)
-      {
-        continue;
-      }
       const double speed = fontSpeedOf(*text);
       for (const auto& [id, drawn] : text->drawn)
       {
+        const TextScript* script = currentScript(*text, *drawn);
+        if (script == nullptr)
+        {
+          continue;
+        }
         proceed(*drawn, *script, speed, 1.0);
         shuffleEffects(*drawn, *script);
       }
     }
+  }
+
+  // to_charsはロケールに左右されない
+  std::optional<std::string> numberText(long long value)
+  {
+    char buffer[24];
+    const std::to_chars_result result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return std::string(buffer, result.ptr);
+  }
+
+  std::optional<std::string> numberText(unsigned long long value)
+  {
+    char buffer[24];
+    const std::to_chars_result result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return std::string(buffer, result.ptr);
+  }
+
+  std::optional<std::string> numberText(float value)
+  {
+    if (!std::isfinite(value))
+    {
+      return std::nullopt;
+    }
+    // 指数を使わないと、一番大きい値でも一番0に近い値でも50文字ほどになる
+    char buffer[80];
+    const std::to_chars_result result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed);
+    return std::string(buffer, result.ptr);
+  }
+
+  std::optional<std::string> numberText(double value)
+  {
+    if (!std::isfinite(value))
+    {
+      return std::nullopt;
+    }
+    // 指数を使わないと、一番大きい値でも一番0に近い値でも330文字ほどになる
+    char buffer[400];
+    const std::to_chars_result result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed);
+    return std::string(buffer, result.ptr);
   }
 }
 
@@ -447,6 +585,25 @@ namespace Teller
     }
   }
 
+  // 番号を調べてから値を調べる
+  void DrawnText::setValueList(std::span<const std::optional<std::string>> values)
+  {
+    Internal::DrawnTextState* drawn = Internal::findOrWarn(*state_, id_, Internal::setValuesWarned.common.invalidId, "setValues", "nothing is changed");
+    if (drawn != nullptr && Internal::acceptsValues(*state_, values))
+    {
+      Internal::replaceValues(*drawn, values);
+    }
+  }
+
+  void DrawnText::setValueItem(int index, const std::optional<std::string>& value)
+  {
+    Internal::DrawnTextState* drawn = Internal::findOrWarn(*state_, id_, Internal::setValueAtWarned.common.invalidId, "setValueAt", "nothing is changed");
+    if (drawn != nullptr && Internal::acceptsValueAt(*state_, index, value))
+    {
+      Internal::replaceValue(*drawn, static_cast<std::size_t>(index), *value);
+    }
+  }
+
   // グローバル変数の初期化から呼ばれるので、フォントの中身とファイルには触れない
   Text::Text(Font& font, std::string_view text)
     : state_(std::make_unique<Internal::TextState>(font, std::string(text)))
@@ -481,6 +638,10 @@ namespace Teller
       state_->font = other.state_->font;
       state_->markup = other.state_->markup;
       state_->layouts.clear();
+
+      // 新しい文字列の初期値は、次のdraw()で読み直す
+      state_->defaultsResolved = false;
+      state_->defaults.clear();
     }
     state_->fontResolved = other.state_->fontResolved;
     state_->fontState = other.state_->fontState;
@@ -559,9 +720,17 @@ namespace Teller
     }
     state.layerState = layer;
 
+    // 初期値は見た目によらないので、フォントの設定を使わずに1回だけ読む
+    if (!state.defaultsResolved)
+    {
+      state.defaultsResolved = true;
+      state.defaults = Internal::parseTextMarkup(state.markup, Internal::TextStyle{}).defaults;
+    }
+
     // 待たずに出せる文字(1文字目など)は、draw()した周期から出す
     auto drawn = std::make_unique<Internal::DrawnTextState>(state, Internal::nextDrawSequence());
-    const Internal::TextScript& script = Internal::scriptFor(state, Internal::currentLook(*font));
+    drawn->values = state.defaults;
+    const Internal::TextScript& script = Internal::scriptFor(state, Internal::currentLook(*font), drawn->values);
     Internal::proceed(*drawn, script, font->speed, 0.0);
     Internal::shuffleEffects(*drawn, script);
 
@@ -631,5 +800,39 @@ namespace Teller
   DrawnText Text::operator[](int id)
   {
     return DrawnText(state_.get(), id);
+  }
+
+  void Text::setValueList(std::span<const std::optional<std::string>> values)
+  {
+    if (state_->drawn.empty())
+    {
+      Internal::warnNothingDrawn(Internal::setValuesWarned.common.nothingDrawn, "setValues", "does nothing");
+      return;
+    }
+    if (!Internal::acceptsValues(*state_, values))
+    {
+      return;
+    }
+    for (const auto& [id, drawn] : state_->drawn)
+    {
+      Internal::replaceValues(*drawn, values);
+    }
+  }
+
+  void Text::setValueItem(int index, const std::optional<std::string>& value)
+  {
+    if (state_->drawn.empty())
+    {
+      Internal::warnNothingDrawn(Internal::setValueAtWarned.common.nothingDrawn, "setValueAt", "does nothing");
+      return;
+    }
+    if (!Internal::acceptsValueAt(*state_, index, value))
+    {
+      return;
+    }
+    for (const auto& [id, drawn] : state_->drawn)
+    {
+      Internal::replaceValue(*drawn, static_cast<std::size_t>(index), *value);
+    }
   }
 }

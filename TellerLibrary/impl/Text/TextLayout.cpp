@@ -437,18 +437,19 @@ namespace Teller::Internal
     }
 
     // 並べ方を探し、なければ文字列を読んで作る
-    TextLayoutEntry& entryFor(const TextState& text, const FontLook& look)
+    TextLayoutEntry& entryFor(const TextState& text, const FontLook& look, const std::vector<std::string>& values)
     {
       for (const std::unique_ptr<TextLayoutEntry>& entry : text.layouts)
       {
-        if (entry->look == look)
+        if (entry->look == look && entry->values == values)
         {
           return *entry;
         }
       }
       auto entry = std::make_unique<TextLayoutEntry>();
       entry->look = look;
-      entry->script = parseTextMarkup(text.markup, baseStyleOf(look));
+      entry->values = values;
+      entry->script = parseTextMarkup(text.markup, baseStyleOf(look), values);
       text.layouts.push_back(std::move(entry));
       return *text.layouts.back();
     }
@@ -593,18 +594,18 @@ namespace Teller::Internal
     };
   }
 
-  const TextScript& scriptFor(const TextState& text, const FontLook& look)
+  const TextScript& scriptFor(const TextState& text, const FontLook& look, const std::vector<std::string>& values)
   {
-    return entryFor(text, look).script;
+    return entryFor(text, look, values).script;
   }
 
-  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, std::optional<int> wrapWidth)
+  const TextLayout* layoutFor(const TextState& text, FontState& font, const FontLook& look, const std::vector<std::string>& values, std::optional<int> wrapWidth)
   {
     if (font.file == nullptr)
     {
       return nullptr;
     }
-    TextLayoutEntry& entry = entryFor(text, look);
+    TextLayoutEntry& entry = entryFor(text, look, values);
 
     auto found = entry.layouts.find(wrapWidth);
     if (found == entry.layouts.end())
@@ -669,7 +670,7 @@ namespace Teller::Internal
     }
     const FontLook nowLook = currentLook(*font);
     const std::optional<int> nowWrapWidth = wrapWidthOf(drawn, *font);
-    const TextLayout* now = layoutFor(text, *font, nowLook, nowWrapWidth);
+    const TextLayout* now = layoutFor(text, *font, nowLook, drawn.values, nowWrapWidth);
 
     TextLook look;
     look.x = drawn.x;
@@ -678,7 +679,7 @@ namespace Teller::Internal
     look.height = now->height;
     look.anchor = nowLook.anchor;
     look.now = now;
-    look.script = &scriptFor(text, nowLook);
+    look.script = &scriptFor(text, nowLook, drawn.values);
     look.alpha = alpha;
 
     // その周期にdraw()したものは、前の値がないので今の値で描く
@@ -689,12 +690,12 @@ namespace Teller::Internal
     look.x = interpolate(drawn.previousX, drawn.x, alpha);
     look.y = interpolate(drawn.previousY, drawn.y, alpha);
 
-    // 寄せ方と折り返す幅は途中の値に意味がないので、変わったときは今の並べ方のまま描く
-    if (!font->hasPrevious || font->previous == nowLook || font->previous.anchor != nowLook.anchor || drawn.previousWrapWidth != nowWrapWidth)
+    // 寄せ方と折り返す幅と{}の値は途中の値に意味がないので、変わったときは今の並べ方のまま描く
+    if (!font->hasPrevious || font->previous == nowLook || font->previous.anchor != nowLook.anchor || drawn.previousWrapWidth != nowWrapWidth || drawn.previousValueChanges != drawn.valueChanges)
     {
       return look;
     }
-    const TextLayout* previous = layoutFor(text, *font, font->previous, drawn.previousWrapWidth);
+    const TextLayout* previous = layoutFor(text, *font, font->previous, drawn.values, drawn.previousWrapWidth);
     if (previous->letters.size() != now->letters.size())
     {
       return look;
@@ -781,12 +782,18 @@ namespace Teller::Internal
       });
     };
 
+    // 文字送りを終えたものは、{}の値を変えて文字が増えても全て描く
+    const auto hidden = [&drawn](const PlacedGlyph& glyph)
+    {
+      return !drawn.finished && glyph.letter >= drawn.revealed;
+    };
+
     const auto addAll = [&](const std::vector<PlacedGlyph>& glyphs, bool ring)
     {
       int layers = 0;
       for (const PlacedGlyph& glyph : glyphs)
       {
-        if (glyph.letter >= drawn.revealed)
+        if (hidden(glyph))
         {
           continue;
         }
@@ -808,7 +815,7 @@ namespace Teller::Internal
         const double randomY = layerIndex * 2 + 1 < drawn.afterimageOffsets.size() ? drawn.afterimageOffsets[layerIndex * 2 + 1] : 0.0;
         for (const PlacedGlyph& glyph : glyphs)
         {
-          if (glyph.letter >= drawn.revealed)
+          if (hidden(glyph))
           {
             continue;
           }

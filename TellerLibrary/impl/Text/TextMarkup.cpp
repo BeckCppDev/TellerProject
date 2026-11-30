@@ -418,76 +418,45 @@ namespace Teller::Internal
       // 1文字目の前には間隔を空けない
       bool hasLetter = false;
 
-      // 警告の文に使う
-      std::string_view markup;
+      std::span<const std::string> values;
 
-      std::span<const TextValue> values;
-      std::size_t nextValue = 0;
-
-      // タグの中も含めた{}の数
-      std::size_t placeholders = 0;
-
-      // 値が残っていなければ{}をそのまま描く
-      void addValue()
+      // {}の番号はdefaultsに足した順になる
+      // contentは{と}の間の文字列
+      std::string_view takeValue(std::string_view content)
       {
-        ++placeholders;
-        if (nextValue >= values.size())
-        {
-          addLetter(U'{');
-          addLetter(U'}');
-          return;
-        }
-        const TextValue& value = values[nextValue++];
-        if (value.isColor)
-        {
-          warnMarkup("a Color can be put only in {} inside a tag", markup);
-          return;
-        }
-        // 値の中の[と]はタグとして読まない
+        const std::size_t index = script.defaults.size();
+        script.defaults.emplace_back(content);
+        return index < values.size() ? std::string_view(values[index]) : content;
+      }
+
+      // 値の中の[と]と{と}は、タグや{}として読まない
+      void addValue(std::string_view content)
+      {
+        const std::string_view value = takeValue(content);
         std::size_t index = 0;
-        while (index < value.text.size())
+        while (index < value.size())
         {
-          addLetter(nextCodepoint(value.text, index));
+          addLetter(nextCodepoint(value, index));
         }
       }
 
-      // {}を色の#RRGGBBに置き換える
-      // 色でない値か足りない値があればfalseを返す
-      bool fillTagValues(std::string_view body, std::string& filled)
+      // }のない{はそのまま残す
+      std::string fillTagValues(std::string_view body)
       {
-        bool usable = true;
+        std::string filled;
         std::size_t start = 0;
         while (true)
         {
-          const std::size_t open = body.find("{}", start);
-          if (open == std::string_view::npos)
+          const std::size_t open = body.find('{', start);
+          const std::size_t close = open == std::string_view::npos ? open : body.find('}', open + 1);
+          if (close == std::string_view::npos)
           {
             filled += body.substr(start);
-            return usable;
+            return filled;
           }
           filled += body.substr(start, open - start);
-          start = open + 2;
-          ++placeholders;
-
-          // 足りない値は最後に{}の数の警告で知らせる
-          if (nextValue >= values.size())
-          {
-            usable = false;
-            continue;
-          }
-          const TextValue& value = values[nextValue++];
-          if (!value.isColor)
-          {
-            warnMarkup("only a Color can be put in {} inside a tag", body);
-            usable = false;
-            continue;
-          }
-          constexpr char digits[] = "0123456789ABCDEF";
-          filled += '#';
-          for (int shift = 20; shift >= 0; shift -= 4)
-          {
-            filled += digits[(value.rgb >> shift) & 0xF];
-          }
+          filled += takeValue(body.substr(open + 1, close - open - 1));
+          start = close + 1;
         }
       }
 
@@ -798,7 +767,7 @@ namespace Teller::Internal
     };
   }
 
-  TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const TextValue> values, bool checkValueCount)
+  TextScript parseTextMarkup(std::string_view text, const TextStyle& baseStyle, std::span<const std::string> values)
   {
     MarkupReader reader;
     reader.speeds.push_back(std::nullopt);
@@ -809,7 +778,6 @@ namespace Teller::Internal
     reader.shakes.push_back(0.0);
     reader.circles.push_back(TextCircle{});
     reader.afterimages.push_back(TextAfterimage{});
-    reader.markup = text;
     reader.values = values;
 
     std::size_t index = 0;
@@ -826,12 +794,16 @@ namespace Teller::Internal
         continue;
       }
 
-      // {}には次の値を入れる
-      if (current == '{' && index + 1 < text.size() && text[index + 1] == '}')
+      // {}には値を入れる
+      if (current == '{')
       {
-        reader.addValue();
-        index += 2;
-        continue;
+        const std::size_t close = text.find('}', index + 1);
+        if (close != std::string_view::npos)
+        {
+          reader.addValue(text.substr(index + 1, close - index - 1));
+          index = close + 1;
+          continue;
+        }
       }
 
       if (current == '[')
@@ -847,27 +819,17 @@ namespace Teller::Internal
         }
         const std::string_view body = text.substr(index + 1, close - index - 1);
         index = close + 1;
-        if (body.find("{}") == std::string_view::npos)
+        if (body.find('{') == std::string_view::npos)
         {
           reader.applyTag(body);
           continue;
         }
-        // 色を入れられなかったタグは無視する
-        std::string filled;
-        if (reader.fillTagValues(body, filled))
-        {
-          reader.applyTag(filled);
-        }
+        reader.applyTag(reader.fillTagValues(body));
         continue;
       }
 
       // 対のない]、{、}も文字として描く
       reader.addLetter(nextCodepoint(text, index));
-    }
-
-    if (checkValueCount && reader.placeholders != values.size())
-    {
-      warnMarkup("the number of {} and the number of values do not match", text);
     }
 
     reader.script.end = reader.pending;
