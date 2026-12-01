@@ -47,6 +47,8 @@ target_sources(TellerLibrary
     impl/Audio/AudioEngine.cpp
     impl/Audio/AudioState.hpp
     impl/Audio/Channel.cpp
+    impl/Audio/EffectStage.cpp
+    impl/Audio/EffectStage.hpp
     impl/Audio/PitchStage.cpp
     impl/Audio/PitchStage.hpp
     impl/Audio/SpeedChange.cpp

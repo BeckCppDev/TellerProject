@@ -84,4 +84,60 @@ namespace Teller
   {
     return setPitch(Internal::percentOf(octaves));
   }
+
+  double Channel::getPan() const
+  {
+    return state_->settings.pan;
+  }
+
+  Change Channel::setPan(double position)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(position, Internal::minPan, Internal::maxPan, warned, "Teller::Channel: setPan()", ""))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.panTransition, position);
+  }
+
+  double Channel::getLowPass() const
+  {
+    return state_->settings.lowPass;
+  }
+
+  Change Channel::setLowPass(double hertz)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, warned, "Teller::Channel: setLowPass()", " Hz"))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.lowPassTransition, hertz);
+  }
+
+  // 0にすると外れる
+  void Channel::setLowPass(NoLimit)
+  {
+    state_->settings.lowPassTransition.setNow(0.0);
+  }
+
+  double Channel::getHighPass() const
+  {
+    return state_->settings.highPass;
+  }
+
+  Change Channel::setHighPass(double hertz)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, warned, "Teller::Channel: setHighPass()", " Hz"))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.highPassTransition, hertz);
+  }
+
+  void Channel::setHighPass(NoLimit)
+  {
+    state_->settings.highPassTransition.setNow(0.0);
+  }
 }

@@ -18,8 +18,11 @@
 //    必要な量より多く入れてから取り出し、終端ではフラッシュする
 // 3. 再生ごとのPitchStageで高さを変える
 //    PitchStageは遅れて出すので、鳴らし始めにその分を先に入れ、出す音を再生の位置に合わせる
-// 4. 再生の音量を掛けてチャンネルごとに足し、チャンネルの音量を掛けて全体を足す
-// 5. 出力機器へ送る
+// 4. 再生ごとのEffectStageで、その再生のエフェクトをかける
+// 5. 再生の音量を掛けてチャンネルごとに足す
+//    音量とミュートはエフェクトの後に掛けるので、ミュートすればエフェクトの響きも消える
+// 6. チャンネルごとのEffectStageで、チャンネルのエフェクトをかける
+// 7. チャンネルの音量を掛けて全体を足し、出力機器へ送る
 namespace Teller::Internal
 {
   namespace
@@ -389,6 +392,21 @@ namespace Teller::Internal
         .apply = [this](double value) { pitch = value; },
         .canSmooth = [] { return true; },
       })
+    , panTransition({
+        .read = [this] { return pan; },
+        .apply = [this](double value) { pan = value; },
+        .canSmooth = [] { return true; },
+      })
+    , lowPassTransition({
+        .read = [this] { return lowPass > 0.0 ? lowPass : maxFilterHertz; },
+        .apply = [this](double value) { lowPass = value; },
+        .canSmooth = [] { return true; },
+      })
+    , highPassTransition({
+        .read = [this] { return highPass > 0.0 ? highPass : minFilterHertz; },
+        .apply = [this](double value) { highPass = value; },
+        .canSmooth = [] { return true; },
+      })
   {
   }
 
@@ -399,11 +417,17 @@ namespace Teller::Internal
     to.pitch = from.pitch;
     to.muted = from.muted;
     to.keepPitch = from.keepPitch;
+    to.pan = from.pan;
+    to.lowPass = from.lowPass;
+    to.highPass = from.highPass;
 
     // follow()は値を写した後に呼ぶ
     to.volumeTransition.follow(from.volumeTransition);
     to.speedTransition.follow(from.speedTransition);
     to.pitchTransition.follow(from.pitchTransition);
+    to.panTransition.follow(from.panTransition);
+    to.lowPassTransition.follow(from.lowPassTransition);
+    to.highPassTransition.follow(from.highPassTransition);
   }
 
   double gainOf(const MixSettings& settings)
@@ -428,9 +452,27 @@ namespace Teller::Internal
     return false;
   }
 
+  bool acceptsRange(double value, double min, double max, bool& warned, [[maybe_unused]] const char* where, [[maybe_unused]] const char* unit)
+  {
+    // NaNも弾くよう、範囲内かどうかを否定する形で比べる
+    if (value >= min && value <= max)
+    {
+      return true;
+    }
+#ifndef NDEBUG
+    if (!warned)
+    {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s needs a value from %g to %g%s, but %g%s was given, so nothing is changed", where, min, max, unit, value, unit);
+    }
+#endif
+    warned = true;
+    return false;
+  }
+
   // グローバル変数の初期化から呼ばれるので、SDL3には触れない
   ChannelState::ChannelState(const Window& window)
     : window(&window)
+    , effects(outputFrequency)
   {
     channels().push_back(this);
   }
@@ -443,6 +485,7 @@ namespace Teller::Internal
   PlaybackState::PlaybackState(std::shared_ptr<const SoundFile> file)
     : file(std::move(file))
     , pitchStage(outputFrequency)
+    , effects(outputFrequency)
   {
   }
 
@@ -617,6 +660,7 @@ namespace Teller::Internal
           continue;
         }
         renderCycle(*playback, frames, speedRatioOf(playback->settings, channel->settings), pitchFactorOf(playback->settings, channel->settings), state);
+        playback->effects.process(playback->cycle.data(), frames, playback->settings);
         addWithGain(channel->mixed, playback->cycle, playback->appliedGain, gainOf(playback->settings), frames);
       }
 
@@ -627,8 +671,10 @@ namespace Teller::Internal
       });
     }
 
+    // 何も鳴っていないチャンネルにもかけ、前の周期までの音の続きを出す
     for (ChannelState* channel : channels())
     {
+      channel->effects.process(channel->mixed.data(), frames, channel->settings);
       addWithGain(state.mixed, channel->mixed, channel->appliedGain, gainOf(channel->settings), frames);
     }
     return state.mixed;

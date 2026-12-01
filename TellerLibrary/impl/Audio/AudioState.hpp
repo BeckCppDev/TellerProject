@@ -3,6 +3,7 @@
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Audio/Channel.hpp>
 
+#include <Audio/EffectStage.hpp>
 #include <Audio/PitchStage.hpp>
 #include <Smooth/Transition.hpp>
 
@@ -67,10 +68,22 @@ namespace Teller::Internal
     // trueなら、速度を変えても高さを変えない
     bool keepPitch = false;
 
+    // 左右の位置で、-100から100
+    double pan = 0.0;
+
+    // LowPassとHighPassの削り始める周波数(Hz)で、0なら外れている
+    double lowPass = 0.0;
+    double highPass = 0.0;
+
     // 上の値を参照するので、値より後に並べる
     Transition volumeTransition;
     Transition speedTransition;
     Transition pitchTransition;
+    Transition panTransition;
+
+    // 外れているときは、受け付ける範囲のうち何も削らない側の端から.smooth()を始める
+    Transition lowPassTransition;
+    Transition highPassTransition;
   };
 
   // fromが.smooth()で変わっている途中なら、toも同じ時刻に目標へ着く
@@ -87,6 +100,18 @@ namespace Teller::Internal
   // 範囲の外の値、NaN、無限大はfalseを返し、warnedがfalseなら警告を出してtrueにする
   // whereは警告の文の先頭に入れるクラスと関数の名前
   [[nodiscard]] bool acceptsRate(double percent, bool& warned, const char* where);
+
+  // 左右の位置が受け付ける範囲
+  inline constexpr double minPan = -100.0;
+  inline constexpr double maxPan = 100.0;
+
+  // LowPassとHighPassが受け付ける周波数の範囲(Hz)
+  inline constexpr double minFilterHertz = 20.0;
+  inline constexpr double maxFilterHertz = 20000.0;
+
+  // minからmaxの外の値、NaN、無限大はfalseを返し、warnedがfalseなら警告を出してtrueにする
+  // whereは警告の文の先頭に入れるクラスと関数の名前で、unitは警告の文で値の後に付ける単位
+  [[nodiscard]] bool acceptsRange(double value, double min, double max, bool& warned, const char* where, const char* unit);
 
   struct ChannelState
   {
@@ -108,6 +133,8 @@ namespace Teller::Internal
 
     // この周期に、このチャンネルで鳴らした音を足したもの
     std::vector<float> mixed;
+
+    EffectStage effects;
   };
 
   // play()で鳴らしたもの(再生)1つ
@@ -136,6 +163,8 @@ namespace Teller::Internal
 
     // 速度を変えた後の音の高さを変える
     PitchStage pitchStage;
+
+    EffectStage effects;
 
     // 鳴らし始めに、pitchStageの遅れの分の音を先に入れたらtrue
     bool primed = false;

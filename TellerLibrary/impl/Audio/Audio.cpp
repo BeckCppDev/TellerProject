@@ -43,6 +43,9 @@ namespace Teller::Internal
     Warned loopWarned;
     Warned speedWarned;
     Warned pitchWarned;
+    Warned panWarned;
+    Warned lowPassWarned;
+    Warned highPassWarned;
 
     // 使えない番号は警告を出してnullptrを返す
     PlaybackState* findOrWarn(const AudioState& state, int id, Warned& warned, const char* function, const char* result)
@@ -82,6 +85,19 @@ namespace Teller::Internal
     SpeedChange noSpeedChange()
     {
       return SpeedChange(std::vector<Transition*>{}, std::vector<bool*>{}, 0.0);
+    }
+
+    // これから鳴らすものと鳴っている全ての再生から、memberのTransitionを集める
+    std::vector<Transition*> transitionsOf(AudioState& state, Transition MixSettings::* member)
+    {
+      std::vector<Transition*> transitions;
+      transitions.reserve(state.playbacks.size() + 1);
+      transitions.push_back(&(state.settings.*member));
+      for (const auto& [id, playback] : state.playbacks)
+      {
+        transitions.push_back(&(playback->settings.*member));
+      }
+      return transitions;
     }
 
     std::shared_ptr<SoundFile> makeFile(const AssetPath& path)
@@ -338,6 +354,65 @@ namespace Teller
     return setPitch(Internal::percentOf(octaves));
   }
 
+  double Audio::getPan() const
+  {
+    return state_->settings.pan;
+  }
+
+  Change Audio::setPan(double position)
+  {
+    if (!Internal::acceptsRange(position, Internal::minPan, Internal::maxPan, Internal::panWarned.outOfRange, "Teller::Audio: setPan()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::panTransition), position);
+  }
+
+  double Audio::getLowPass() const
+  {
+    return state_->settings.lowPass;
+  }
+
+  Change Audio::setLowPass(double hertz)
+  {
+    if (!Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, Internal::lowPassWarned.outOfRange, "Teller::Audio: setLowPass()", " Hz"))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::lowPassTransition), hertz);
+  }
+
+  // 0にすると外れる
+  void Audio::setLowPass(NoLimit)
+  {
+    for (Internal::Transition* transition : Internal::transitionsOf(*state_, &Internal::MixSettings::lowPassTransition))
+    {
+      transition->setNow(0.0);
+    }
+  }
+
+  double Audio::getHighPass() const
+  {
+    return state_->settings.highPass;
+  }
+
+  Change Audio::setHighPass(double hertz)
+  {
+    if (!Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, Internal::highPassWarned.outOfRange, "Teller::Audio: setHighPass()", " Hz"))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::highPassTransition), hertz);
+  }
+
+  void Audio::setHighPass(NoLimit)
+  {
+    for (Internal::Transition* transition : Internal::transitionsOf(*state_, &Internal::MixSettings::highPassTransition))
+    {
+      transition->setNow(0.0);
+    }
+  }
+
   // 番号はここでは調べず、PlayingAudioの関数を呼んだときに調べる
   PlayingAudio Audio::operator[](int id)
   {
@@ -462,5 +537,69 @@ namespace Teller
   Change PlayingAudio::setPitch(Octaves octaves)
   {
     return setPitch(Internal::percentOf(octaves));
+  }
+
+  double PlayingAudio::getPan() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::panWarned, "getPan", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.pan;
+  }
+
+  Change PlayingAudio::setPan(double position)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::panWarned, "setPan", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(position, Internal::minPan, Internal::maxPan, Internal::panWarned.outOfRange, "Teller::Audio: setPan()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.panTransition, position);
+  }
+
+  double PlayingAudio::getLowPass() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::lowPassWarned, "getLowPass", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.lowPass;
+  }
+
+  Change PlayingAudio::setLowPass(double hertz)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::lowPassWarned, "setLowPass", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, Internal::lowPassWarned.outOfRange, "Teller::Audio: setLowPass()", " Hz"))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.lowPassTransition, hertz);
+  }
+
+  void PlayingAudio::setLowPass(NoLimit)
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::lowPassWarned, "setLowPass", "nothing is changed"))
+    {
+      playback->settings.lowPassTransition.setNow(0.0);
+    }
+  }
+
+  double PlayingAudio::getHighPass() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::highPassWarned, "getHighPass", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.highPass;
+  }
+
+  Change PlayingAudio::setHighPass(double hertz)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::highPassWarned, "setHighPass", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(hertz, Internal::minFilterHertz, Internal::maxFilterHertz, Internal::highPassWarned.outOfRange, "Teller::Audio: setHighPass()", " Hz"))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.highPassTransition, hertz);
+  }
+
+  void PlayingAudio::setHighPass(NoLimit)
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::highPassWarned, "setHighPass", "nothing is changed"))
+    {
+      playback->settings.highPassTransition.setNow(0.0);
+    }
   }
 }

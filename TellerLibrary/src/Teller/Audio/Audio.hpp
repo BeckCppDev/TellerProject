@@ -3,6 +3,7 @@
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Audio/SpeedChange.hpp>
 #include <Teller/Smooth/Change.hpp>
+#include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Octaves.hpp>
 
 #include <concepts>
@@ -68,6 +69,26 @@ namespace Teller
 
     template <std::same_as<bool> T>
     Change setPitch(T) = delete;
+
+    [[nodiscard]] double getPan() const;
+    Change setPan(double position);
+
+    template <std::same_as<bool> T>
+    Change setPan(T) = delete;
+
+    [[nodiscard]] double getLowPass() const;
+    Change setLowPass(double hertz);
+    void setLowPass(NoLimit);
+
+    template <std::same_as<bool> T>
+    Change setLowPass(T) = delete;
+
+    [[nodiscard]] double getHighPass() const;
+    Change setHighPass(double hertz);
+    void setHighPass(NoLimit);
+
+    template <std::same_as<bool> T>
+    Change setHighPass(T) = delete;
 
   private:
     friend class Audio;
@@ -191,6 +212,55 @@ namespace Teller
     // trueが1%として扱われないようboolを弾く
     template <std::same_as<bool> T>
     Change setPitch(T) = delete;
+
+    // ここから下はエフェクト
+    // この音のものをかけた後に、チャンネルのものがかかる
+    // 音量とミュートはエフェクトの後に掛かる
+
+    // 左右の位置で、最初は0
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getPan() const;
+
+    // -100で左だけ、0で中央、100で右だけから聞こえる
+    // 反対側の音を小さくするだけで左右を混ぜ直さないので、-100では右の音が消える
+    // -100〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setPan(double position);
+
+    // trueが1として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setPan(T) = delete;
+
+    // 削り始める周波数(Hz)で、最初は外れていて0を返す
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getLowPass() const;
+
+    // 渡した周波数より高い音を削る
+    // 外れている状態から.smooth()を付けたときは、20000Hzから動き始める
+    // 20〜20000の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setLowPass(double hertz);
+
+    // 外す
+    virtual void setLowPass(NoLimit);
+
+    // trueが1Hzとして扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setLowPass(T) = delete;
+
+    // 削り始める周波数(Hz)で、最初は外れていて0を返す
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getHighPass() const;
+
+    // 渡した周波数より低い音を削る
+    // 外れている状態から.smooth()を付けたときは、20Hzから動き始める
+    // 20〜20000の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setHighPass(double hertz);
+
+    // 外す
+    virtual void setHighPass(NoLimit);
+
+    // trueが1Hzとして扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setHighPass(T) = delete;
 
     // play()が返した番号で、鳴らしたもの1つを操作する
     [[nodiscard]] virtual PlayingAudio operator[](int id);
