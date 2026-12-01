@@ -79,13 +79,23 @@ namespace Teller
     // 最初はtrueで、番号が使えないときはfalseを返す
     [[nodiscard]] bool isVisible() const;
     void setVisible(bool visible);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setVisible(T) = delete;
 
     // 描く範囲は変えずに絵だけを裏返す
     // 最初はfalseで、番号が使えないときはfalseを返す
     [[nodiscard]] bool isFlipX() const;
     [[nodiscard]] bool isFlipY() const;
     void setFlipX(bool flip);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setFlipX(T) = delete;
     void setFlipY(bool flip);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setFlipY(T) = delete;
 
     // setX()とsetY()の位置に合わせる箱の点で、拡大と回転の中心にもなる
     // 最初と、番号が使えないときはAnchor::center
@@ -193,8 +203,18 @@ namespace Teller
     Change setOpacity(T) = delete;
 
     virtual void setVisible(bool visible);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setVisible(T) = delete;
     virtual void setFlipX(bool flip);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setFlipX(T) = delete;
     virtual void setFlipY(bool flip);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setFlipY(T) = delete;
     virtual void setAnchor(Anchor anchor);
     virtual void setFrame(int frame);
 

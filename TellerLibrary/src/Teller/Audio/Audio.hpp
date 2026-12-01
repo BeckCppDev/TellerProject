@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Teller/Asset/AssetPath.hpp>
+#include <Teller/Audio/SpeedChange.hpp>
 #include <Teller/Smooth/Change.hpp>
+#include <Teller/Units/Octaves.hpp>
 
 #include <concepts>
 #include <memory>
@@ -15,9 +17,70 @@ namespace Teller
     struct AudioState;
   }
 
+  // Audioの[]が返す、play()で鳴らしたもの(再生)1つ
+  // 使えない番号では警告を出して何もしない
+  class PlayingAudio
+  {
+  public:
+    void stop();
+
+    // 止めた位置を覚え、resume()でそこから鳴らす
+    void pause();
+    void resume();
+
+    // pause()している音もtrue
+    // 鳴り終わった番号、空き番、範囲外、-1でも、警告を出さずにfalseを返す
+    [[nodiscard]] bool isPlaying() const;
+
+    // ここから下のゲッターは、番号が使えないときは0かfalseを返す
+    // セッターはこの再生の値だけを書き換え、Audioの番号なしの値と掛け算はしない
+    // 受け付ける値はAudioの同じ名前のセッターと同じ
+
+    [[nodiscard]] double getVolume() const;
+    Change setVolume(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setVolume(T) = delete;
+
+    [[nodiscard]] bool isMuted() const;
+    void setMute(bool muted);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setMute(T) = delete;
+
+    [[nodiscard]] bool isLoop() const;
+    void setLoop(bool loop);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setLoop(T) = delete;
+
+    [[nodiscard]] double getSpeed() const;
+    SpeedChange setSpeed(double percent);
+
+    template <std::same_as<bool> T>
+    SpeedChange setSpeed(T) = delete;
+
+    [[nodiscard]] double getPitch() const;
+    Change setPitch(double percent);
+    Change setPitch(Octaves octaves);
+
+    template <std::same_as<bool> T>
+    Change setPitch(T) = delete;
+
+  private:
+    friend class Audio;
+
+    PlayingAudio(Internal::AudioState* state, int id) noexcept;
+
+    Internal::AudioState* state_;
+    int id_;
+  };
+
   // 音1つ
   // play()で何回でも重ねて鳴らせ、鳴らしたもの(再生)ごとに番号と設定を持つ
-  // 番号を渡す関数はその再生だけに、番号を渡さない関数は全ての再生にかかる
+  // 番号を[]で付けた関数はその再生だけに、番号を付けない関数は全ての再生にかかる
   // 音はLoopCtrl::update()のたびに1周期分ずつ作るので、LoopCtrlが要る
   class Audio
   {
@@ -47,65 +110,90 @@ namespace Teller
     // 読み込みに失敗したときと、チャンネルが消えた後は-1を返す
     virtual int play();
 
-    // 番号なしは鳴っている全てにかかり、何も鳴っていなくても警告を出さない
-    // 番号付きは、使えない番号では警告を出して何もしない
+    // 鳴っている全てにかかり、何も鳴っていなくても警告を出さない
     virtual void stop();
-    virtual void stop(int id);
 
     // 止めた位置を覚え、resume()でそこから鳴らす
     virtual void pause();
-    virtual void pause(int id);
     virtual void resume();
-    virtual void resume(int id);
 
     // 1つでも鳴っていればtrue
     // pause()している音も、鳴っているものとして数える
     [[nodiscard]] virtual bool isPlaying() const;
 
-    // 鳴り終わった番号、空き番、範囲外、-1でも、警告を出さずにfalseを返す
-    [[nodiscard]] virtual bool isPlaying(int id) const;
-
     // 次のplay()が返す番号
     // play()が失敗したときは番号を使わないので、次に成功したplay()がこの番号を返す
     [[nodiscard]] virtual int getNextId() const;
 
-    // ここから下の設定は、番号なしのゲッターが、これから鳴らすものの値を返す
-    // 番号付きのゲッターはその再生の値を返し、使えない番号では警告を出して0かfalseを返す
-    // 番号なしのセッターは、これから鳴らすものの値と、鳴っている全ての値を変える
-    // 番号付きのセッターはその再生の値だけを変え、使えない番号では警告を出して何もしない
+    // ここから下の設定は、ゲッターが、これから鳴らすものの値を返す
+    // セッターは、これから鳴らすものの値と、鳴っている全ての値を変える
+    // 何も鳴っていないときも警告を出さない
 
     // 0から100の%で、最初は100
     // .smooth()で変えている途中は途中の値を返す
     [[nodiscard]] virtual double getVolume() const;
-    [[nodiscard]] virtual double getVolume(int id) const;
 
     // 聞こえる音量は、チャンネルの音量との掛け算になる
     // 0〜100の外の値、NaN、無限大は警告を出して何もしない
     virtual Change setVolume(double percent);
-    virtual Change setVolume(int id, double percent);
 
     // trueが1%として扱われないようboolを弾く
     template <std::same_as<bool> T>
     Change setVolume(T) = delete;
-    template <std::same_as<bool> T>
-    Change setVolume(int id, T) = delete;
 
     // 最初はfalse
     [[nodiscard]] virtual bool isMuted() const;
-    [[nodiscard]] virtual bool isMuted(int id) const;
 
     // 音量の設定は変えずに無音にする
     virtual void setMute(bool muted);
-    virtual void setMute(int id, bool muted);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setMute(T) = delete;
 
     // 最初はfalse
     [[nodiscard]] virtual bool isLoop() const;
-    [[nodiscard]] virtual bool isLoop(int id) const;
 
     // trueなら、最後まで鳴ったら最初に戻って繰り返す
     // 繰り返している途中でfalseにすると、今の1回を最後まで鳴らしてから止まる
     virtual void setLoop(bool loop);
-    virtual void setLoop(int id, bool loop);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setLoop(T) = delete;
+
+    // 本来の速さに対する%で、最初は100
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getSpeed() const;
+
+    // 150で1.5倍の速さ、50で半分の速さになる
+    // 何も付けなければ高さも一緒に変わり、.keepPitch()を付けると高さを保つ
+    // .keepPitch()を付けたかどうかは、呼んだ時点で切り替わる
+    // 聞こえる速さは、チャンネルの速度との掛け算になる
+    // 1〜10000の外の値、NaN、無限大は警告を出して何もしない
+    virtual SpeedChange setSpeed(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    SpeedChange setSpeed(T) = delete;
+
+    // 本来の高さに対する%で、最初は100
+    // オクターブで渡したときも%で返す
+    [[nodiscard]] virtual double getPitch() const;
+
+    // 速さを変えずに高さを変える
+    // 200で1オクターブ上、50で1オクターブ下になり、1_octのようにオクターブでも渡せる
+    // .smooth()を付けたときは、%の値が一定の割合で変わる
+    // 聞こえる高さは、チャンネルの高さと、.keepPitch()なしで変えた速度との掛け算になる
+    // %にして1〜10000の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setPitch(double percent);
+    virtual Change setPitch(Octaves octaves);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setPitch(T) = delete;
+
+    // play()が返した番号で、鳴らしたもの1つを操作する
+    [[nodiscard]] virtual PlayingAudio operator[](int id);
 
   private:
     std::unique_ptr<Internal::AudioState> state_;

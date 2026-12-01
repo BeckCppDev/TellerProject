@@ -48,9 +48,17 @@ namespace Teller
     // .smooth(0)と同じで、LoopCtrlがないときは警告を出して何もしない
     void smooth(Instant);
 
+  protected:
+    // smooth()が時間かLoopCtrlの不足で何も変えなかったらtrue
+    [[nodiscard]] bool isRejected() const noexcept
+    {
+      return rejected_;
+    }
+
   private:
     std::vector<Internal::Transition*> transitions_;
     double target_;
     bool smoothed_ = false;
+    bool rejected_ = false;
   };
 }

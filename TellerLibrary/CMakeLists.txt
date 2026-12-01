@@ -10,6 +10,7 @@ target_sources(TellerLibrary
       src/Teller/Asset/AssetPath.hpp
       src/Teller/Audio/Audio.hpp
       src/Teller/Audio/Channel.hpp
+      src/Teller/Audio/SpeedChange.hpp
       src/Teller/Graphics/Image.hpp
       src/Teller/Graphics/Layer.hpp
       src/Teller/Input/ButtonState.hpp
@@ -30,6 +31,7 @@ target_sources(TellerLibrary
       src/Teller/Units/Literals.hpp
       src/Teller/Units/NoLimit.hpp
       src/Teller/Units/Number.hpp
+      src/Teller/Units/Octaves.hpp
       src/Teller/Units/Pixels.hpp
       src/Teller/Units/Time.hpp
       src/Teller/Window/Window.hpp
@@ -45,6 +47,9 @@ target_sources(TellerLibrary
     impl/Audio/AudioEngine.cpp
     impl/Audio/AudioState.hpp
     impl/Audio/Channel.cpp
+    impl/Audio/PitchStage.cpp
+    impl/Audio/PitchStage.hpp
+    impl/Audio/SpeedChange.cpp
     impl/Graphics/DrawBus.cpp
     impl/Graphics/DrawBus.hpp
     impl/Graphics/Image.cpp
@@ -71,9 +76,12 @@ target_sources(TellerLibrary
     impl/Text/TextMarkup.hpp
     impl/Text/TextState.hpp
     impl/Units/ColorAccess.hpp
+    impl/Units/OctavesToPercent.hpp
     impl/Units/TruncatedPixels.hpp
     impl/Window/Window.cpp
     impl/Window/WindowInternal.hpp
+    third_party/smbPitchShift/smbPitchShift.cpp
+    third_party/smbPitchShift/smbPitchShift.hpp
 )
 target_include_directories(TellerLibrary PRIVATE impl)
 

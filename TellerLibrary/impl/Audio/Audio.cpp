@@ -3,6 +3,7 @@
 
 #include <Asset/AssetFiles.hpp>
 #include <Audio/AudioState.hpp>
+#include <Units/OctavesToPercent.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -14,7 +15,7 @@ namespace Teller::Internal
 {
   namespace
   {
-    // 番号付きと番号なしの同じ名前の関数で共有し、理由ごとに1回だけ警告する
+    // Audioと、[]で番号を付けたPlayingAudioの同じ名前の関数で共有し、理由ごとに1回だけ警告する
     struct Warned
     {
       bool invalidId = false;
@@ -40,6 +41,8 @@ namespace Teller::Internal
     Warned volumeWarned;
     Warned muteWarned;
     Warned loopWarned;
+    Warned speedWarned;
+    Warned pitchWarned;
 
     // 使えない番号は警告を出してnullptrを返す
     PlaybackState* findOrWarn(const AudioState& state, int id, Warned& warned, const char* function, const char* result)
@@ -74,6 +77,11 @@ namespace Teller::Internal
     Change noChange()
     {
       return Change(std::vector<Transition*>{}, 0.0);
+    }
+
+    SpeedChange noSpeedChange()
+    {
+      return SpeedChange(std::vector<Transition*>{}, std::vector<bool*>{}, 0.0);
     }
 
     std::shared_ptr<SoundFile> makeFile(const AssetPath& path)
@@ -201,28 +209,9 @@ namespace Teller
     state_->playbacks.clear();
   }
 
-  void Audio::stop(int id)
-  {
-    const auto found = state_->playbacks.find(id);
-    if (found == state_->playbacks.end())
-    {
-      Internal::warnInvalidId(Internal::stopWarned.invalidId, "stop", id, "nothing is changed");
-      return;
-    }
-    state_->playbacks.erase(found);
-  }
-
   void Audio::pause()
   {
     for (const auto& [id, playback] : state_->playbacks)
-    {
-      playback->paused = true;
-    }
-  }
-
-  void Audio::pause(int id)
-  {
-    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::pauseWarned, "pause", "nothing is changed"))
     {
       playback->paused = true;
     }
@@ -236,22 +225,9 @@ namespace Teller
     }
   }
 
-  void Audio::resume(int id)
-  {
-    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::resumeWarned, "resume", "nothing is changed"))
-    {
-      playback->paused = false;
-    }
-  }
-
   bool Audio::isPlaying() const
   {
     return !state_->playbacks.empty();
-  }
-
-  bool Audio::isPlaying(int id) const
-  {
-    return state_->playbacks.contains(id);
   }
 
   int Audio::getNextId() const
@@ -262,12 +238,6 @@ namespace Teller
   double Audio::getVolume() const
   {
     return state_->settings.volume;
-  }
-
-  double Audio::getVolume(int id) const
-  {
-    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::volumeWarned, "getVolume", "0 is returned");
-    return playback == nullptr ? 0.0 : playback->settings.volume;
   }
 
   // .smooth()を付けたときは、それぞれが今の音量から同じ時間をかけて向かう
@@ -287,26 +257,9 @@ namespace Teller
     return Change(std::move(transitions), percent);
   }
 
-  // 番号を調べてから値を調べる
-  Change Audio::setVolume(int id, double percent)
-  {
-    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::volumeWarned, "setVolume", "nothing is changed");
-    if (playback == nullptr || !Internal::acceptsVolume(percent))
-    {
-      return Internal::noChange();
-    }
-    return Change(playback->settings.volumeTransition, percent);
-  }
-
   bool Audio::isMuted() const
   {
     return state_->settings.muted;
-  }
-
-  bool Audio::isMuted(int id) const
-  {
-    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::muteWarned, "isMuted", "false is returned");
-    return playback != nullptr && playback->settings.muted;
   }
 
   void Audio::setMute(bool muted)
@@ -318,23 +271,9 @@ namespace Teller
     }
   }
 
-  void Audio::setMute(int id, bool muted)
-  {
-    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::muteWarned, "setMute", "nothing is changed"))
-    {
-      playback->settings.muted = muted;
-    }
-  }
-
   bool Audio::isLoop() const
   {
     return state_->loop;
-  }
-
-  bool Audio::isLoop(int id) const
-  {
-    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::loopWarned, "isLoop", "false is returned");
-    return playback != nullptr && playback->loop;
   }
 
   // 繰り返しは最後までデコードした時点で決めるので、falseにすると今の1回の最後で止まる
@@ -347,11 +286,181 @@ namespace Teller
     }
   }
 
-  void Audio::setLoop(int id, bool loop)
+  double Audio::getSpeed() const
   {
-    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id, Internal::loopWarned, "setLoop", "nothing is changed"))
+    return state_->settings.speed;
+  }
+
+  SpeedChange Audio::setSpeed(double percent)
+  {
+    if (!Internal::acceptsRate(percent, Internal::speedWarned.outOfRange, "Teller::Audio: setSpeed()"))
+    {
+      return Internal::noSpeedChange();
+    }
+
+    std::vector<Internal::Transition*> transitions;
+    std::vector<bool*> keepPitchFlags;
+    transitions.reserve(state_->playbacks.size() + 1);
+    keepPitchFlags.reserve(state_->playbacks.size() + 1);
+    transitions.push_back(&state_->settings.speedTransition);
+    keepPitchFlags.push_back(&state_->settings.keepPitch);
+    for (const auto& [id, playback] : state_->playbacks)
+    {
+      transitions.push_back(&playback->settings.speedTransition);
+      keepPitchFlags.push_back(&playback->settings.keepPitch);
+    }
+    return SpeedChange(std::move(transitions), std::move(keepPitchFlags), percent);
+  }
+
+  double Audio::getPitch() const
+  {
+    return state_->settings.pitch;
+  }
+
+  Change Audio::setPitch(double percent)
+  {
+    if (!Internal::acceptsRate(percent, Internal::pitchWarned.outOfRange, "Teller::Audio: setPitch()"))
+    {
+      return Internal::noChange();
+    }
+    std::vector<Internal::Transition*> transitions;
+    transitions.reserve(state_->playbacks.size() + 1);
+    transitions.push_back(&state_->settings.pitchTransition);
+    for (const auto& [id, playback] : state_->playbacks)
+    {
+      transitions.push_back(&playback->settings.pitchTransition);
+    }
+    return Change(std::move(transitions), percent);
+  }
+
+  Change Audio::setPitch(Octaves octaves)
+  {
+    return setPitch(Internal::percentOf(octaves));
+  }
+
+  // 番号はここでは調べず、PlayingAudioの関数を呼んだときに調べる
+  PlayingAudio Audio::operator[](int id)
+  {
+    return PlayingAudio(state_.get(), id);
+  }
+
+  PlayingAudio::PlayingAudio(Internal::AudioState* state, int id) noexcept
+    : state_(state)
+    , id_(id)
+  {
+  }
+
+  void PlayingAudio::stop()
+  {
+    const auto found = state_->playbacks.find(id_);
+    if (found == state_->playbacks.end())
+    {
+      Internal::warnInvalidId(Internal::stopWarned.invalidId, "stop", id_, "nothing is changed");
+      return;
+    }
+    state_->playbacks.erase(found);
+  }
+
+  void PlayingAudio::pause()
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::pauseWarned, "pause", "nothing is changed"))
+    {
+      playback->paused = true;
+    }
+  }
+
+  void PlayingAudio::resume()
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::resumeWarned, "resume", "nothing is changed"))
+    {
+      playback->paused = false;
+    }
+  }
+
+  bool PlayingAudio::isPlaying() const
+  {
+    return state_->playbacks.contains(id_);
+  }
+
+  double PlayingAudio::getVolume() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::volumeWarned, "getVolume", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.volume;
+  }
+
+  // 番号を調べてから値を調べる
+  Change PlayingAudio::setVolume(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::volumeWarned, "setVolume", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsVolume(percent))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.volumeTransition, percent);
+  }
+
+  bool PlayingAudio::isMuted() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::muteWarned, "isMuted", "false is returned");
+    return playback != nullptr && playback->settings.muted;
+  }
+
+  void PlayingAudio::setMute(bool muted)
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::muteWarned, "setMute", "nothing is changed"))
+    {
+      playback->settings.muted = muted;
+    }
+  }
+
+  bool PlayingAudio::isLoop() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::loopWarned, "isLoop", "false is returned");
+    return playback != nullptr && playback->loop;
+  }
+
+  void PlayingAudio::setLoop(bool loop)
+  {
+    if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::loopWarned, "setLoop", "nothing is changed"))
     {
       playback->loop = loop;
     }
+  }
+
+  double PlayingAudio::getSpeed() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::speedWarned, "getSpeed", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.speed;
+  }
+
+  SpeedChange PlayingAudio::setSpeed(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::speedWarned, "setSpeed", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRate(percent, Internal::speedWarned.outOfRange, "Teller::Audio: setSpeed()"))
+    {
+      return Internal::noSpeedChange();
+    }
+    return SpeedChange({ &playback->settings.speedTransition }, { &playback->settings.keepPitch }, percent);
+  }
+
+  double PlayingAudio::getPitch() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::pitchWarned, "getPitch", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.pitch;
+  }
+
+  Change PlayingAudio::setPitch(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::pitchWarned, "setPitch", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRate(percent, Internal::pitchWarned.outOfRange, "Teller::Audio: setPitch()"))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.pitchTransition, percent);
+  }
+
+  Change PlayingAudio::setPitch(Octaves octaves)
+  {
+    return setPitch(Internal::percentOf(octaves));
   }
 }

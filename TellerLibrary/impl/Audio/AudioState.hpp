@@ -3,6 +3,7 @@
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Audio/Channel.hpp>
 
+#include <Audio/PitchStage.hpp>
 #include <Smooth/Transition.hpp>
 
 #include <SDL3/SDL.h>
@@ -57,10 +58,19 @@ namespace Teller::Internal
     // 0から100の%
     double volume = 100.0;
 
+    // 本来の速さと高さに対する%
+    double speed = 100.0;
+    double pitch = 100.0;
+
     bool muted = false;
+
+    // trueなら、速度を変えても高さを変えない
+    bool keepPitch = false;
 
     // 上の値を参照するので、値より後に並べる
     Transition volumeTransition;
+    Transition speedTransition;
+    Transition pitchTransition;
   };
 
   // fromが.smooth()で変わっている途中なら、toも同じ時刻に目標へ着く
@@ -68,6 +78,15 @@ namespace Teller::Internal
 
   // 音に掛ける倍率で、ミュートなら0
   [[nodiscard]] double gainOf(const MixSettings& settings);
+
+  // 速度と高さが受け付ける%の範囲
+  // SDL3のSDL_SetAudioStreamFrequencyRatio()が受け付ける0.01倍から100倍に合わせる
+  inline constexpr double minRatePercent = 1.0;
+  inline constexpr double maxRatePercent = 10000.0;
+
+  // 範囲の外の値、NaN、無限大はfalseを返し、warnedがfalseなら警告を出してtrueにする
+  // whereは警告の文の先頭に入れるクラスと関数の名前
+  [[nodiscard]] bool acceptsRate(double percent, bool& warned, const char* where);
 
   struct ChannelState
   {
@@ -109,7 +128,26 @@ namespace Teller::Internal
     MIX_Track* source = nullptr;
 
     // デコードした音を48000Hzへ変換する
+    // 速度もここで変える
     SDL_AudioStream* resampler = nullptr;
+
+    // resamplerに設定した速度の倍率
+    float resamplerRatio = 1.0f;
+
+    // 速度を変えた後の音の高さを変える
+    PitchStage pitchStage;
+
+    // 鳴らし始めに、pitchStageの遅れの分の音を先に入れたらtrue
+    bool primed = false;
+
+    // pitchStageに入れた音のうち、まだ出していないフレーム数
+    // 最後まで鳴らした後に入れる無音は数えない
+    std::int64_t pendingFrames = 0;
+
+    // 前の周期の終わりの、速度の倍率と高さの倍率
+    // 負なら1周期も作っていない
+    double appliedSpeed = -1.0;
+    double appliedPitch = -1.0;
 
     // この周期の分の、48000Hzに変換した音
     std::vector<float> cycle;

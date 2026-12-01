@@ -14,10 +14,12 @@
 //    SDL3_mixerのトラックに周波数の変換を任せると、変換の先読みの分を読まずに出力するので
 //    鳴らし始めの周期の末尾に無音が入り、ファイルの末尾の数フレームが失われる
 //    ループの繰り返しもここで行う
-// 2. 再生ごとのSDL_AudioStreamで48000Hzへ変換する
+// 2. 再生ごとのSDL_AudioStreamで48000Hzへ変換し、速度も変える
 //    必要な量より多く入れてから取り出し、終端ではフラッシュする
-// 3. 再生の音量を掛けてチャンネルごとに足し、チャンネルの音量を掛けて全体を足す
-// 4. 出力機器へ送る
+// 3. 再生ごとのPitchStageで高さを変える
+//    PitchStageは遅れて出すので、鳴らし始めにその分を先に入れ、出す音を再生の位置に合わせる
+// 4. 再生の音量を掛けてチャンネルごとに足し、チャンネルの音量を掛けて全体を足す
+// 5. 出力機器へ送る
 namespace Teller::Internal
 {
   namespace
@@ -32,6 +34,10 @@ namespace Teller::Internal
     // 1回にデコードするフレーム数
     // 作る音はこの値に左右されない
     constexpr int decodeChunkFrames = 1024;
+
+    // 速度と高さの倍率を変える間隔
+    // 周期の途中でも少しずつ変え、.smooth()で変えている音が段になって聞こえないようにする
+    constexpr int controlFrames = 256;
 
     // 出力機器のキューに保つ量を周期の数で表す
     // 少ないと途切れやすく、多いと遅延が増える
@@ -55,6 +61,12 @@ namespace Teller::Internal
       std::vector<float> mixed;
 
       std::vector<float> scratch;
+
+      // 48000Hzに変換した、PitchStageに入れる前の音
+      std::vector<float> converted;
+
+      // 鳴らし始めに先に入れた分の、捨てる音
+      std::vector<float> discarded;
 
       // 48000÷fpsの余りを繰り越し、割り切れないfpsでも1秒を48000フレームにする
       int frameRemainder = 0;
@@ -174,23 +186,99 @@ namespace Teller::Internal
       }
     }
 
-    // その周期の分を48000Hzにしてplayback.cycleに入れる
-    void decodeCycle(PlaybackState& playback, int frames, std::vector<float>& scratch)
+    // 速度の倍率を、ChannelとAudioの速度の掛け算で求める
+    double speedRatioOf(const MixSettings& playback, const MixSettings& channel)
+    {
+      constexpr double minRatio = minRatePercent / 100.0;
+      constexpr double maxRatio = maxRatePercent / 100.0;
+      return std::clamp(playback.speed / 100.0 * (channel.speed / 100.0), minRatio, maxRatio);
+    }
+
+    // 高さの倍率を、ChannelとAudioの高さの掛け算で求める
+    // .keepPitch()を付けた側は、速度で変わる高さを打ち消す
+    double pitchFactorOf(const MixSettings& playback, const MixSettings& channel)
+    {
+      constexpr double minFactor = minRatePercent / 100.0;
+      constexpr double maxFactor = maxRatePercent / 100.0;
+      double factor = playback.pitch / 100.0 * (channel.pitch / 100.0);
+      if (playback.keepPitch)
+      {
+        factor /= playback.speed / 100.0;
+      }
+      if (channel.keepPitch)
+      {
+        factor /= channel.speed / 100.0;
+      }
+      return std::clamp(factor, minFactor, maxFactor);
+    }
+
+    void applySpeed(PlaybackState& playback, double ratio)
+    {
+      // 端の倍率どうしの間を補ったときの丸めの誤差で、SDL3が受け付けない値にならないようにする
+      constexpr float minRatio = static_cast<float>(minRatePercent / 100.0);
+      constexpr float maxRatio = static_cast<float>(maxRatePercent / 100.0);
+      const float value = std::clamp(static_cast<float>(ratio), minRatio, maxRatio);
+      if (value != playback.resamplerRatio)
+      {
+        SDL_SetAudioStreamFrequencyRatio(playback.resampler, value);
+        playback.resamplerRatio = value;
+      }
+    }
+
+    // 48000Hzに変換した音をframesフレーム取り出してtoに入れる
+    // 最後まで鳴らし終えて足りない分は0にする
+    void pullConverted(PlaybackState& playback, int frames, std::vector<float>& to, std::vector<float>& scratch)
     {
       const int neededBytes = frames * frameBytes;
       fillResampler(playback, neededBytes, scratch);
+      to.assign(static_cast<std::size_t>(frames) * outputChannels, 0.0f);
+      const int gotBytes = SDL_GetAudioStreamData(playback.resampler, to.data(), neededBytes);
+      if (gotBytes > 0)
+      {
+        playback.pendingFrames += gotBytes / frameBytes;
+      }
+    }
 
-      playback.cycle.assign(static_cast<std::size_t>(frames) * outputChannels, 0.0f);
-      SDL_GetAudioStreamData(playback.resampler, playback.cycle.data(), neededBytes);
+    // その周期の分を作ってplayback.cycleに入れる
+    // 速度と高さの倍率は、前の周期の終わりの値から、この周期の終わりの値へ少しずつ変える
+    void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, Engine& state)
+    {
+      const double speedStart = playback.appliedSpeed < 0.0 ? speedEnd : playback.appliedSpeed;
+      const double pitchStart = playback.appliedPitch < 0.0 ? pitchEnd : playback.appliedPitch;
+      playback.appliedSpeed = speedEnd;
+      playback.appliedPitch = pitchEnd;
 
-      // 次の1フレームまでデコードしておき、長さが周期の整数倍の音でも、最後の周期を鳴らした時点で鳴り終わったと分かるようにする
-      fillResampler(playback, frameBytes, scratch);
+      // PitchStageの遅れの分を先に入れ、出てきた分を捨てる
+      // PitchStageは常に1フレーム分先を読んでいるので、最後まで読んだことは最後の音を出す前に分かる
+      if (!playback.primed)
+      {
+        playback.primed = true;
+        applySpeed(playback, speedStart);
+        pullConverted(playback, PitchStage::delayFrames, state.converted, state.scratch);
+        state.discarded.resize(state.converted.size());
+        playback.pitchStage.process(state.converted.data(), state.discarded.data(), PitchStage::delayFrames, pitchStart);
+      }
+
+      playback.cycle.resize(static_cast<std::size_t>(frames) * outputChannels);
+      for (int done = 0; done < frames;)
+      {
+        const int count = (std::min)(controlFrames, frames - done);
+        const double progress = static_cast<double>(done + count) / frames;
+        applySpeed(playback, speedStart + (speedEnd - speedStart) * progress);
+        pullConverted(playback, count, state.converted, state.scratch);
+        float* out = playback.cycle.data() + static_cast<std::size_t>(done) * outputChannels;
+        playback.pitchStage.process(state.converted.data(), out, count, pitchStart + (pitchEnd - pitchStart) * progress);
+
+        // 最後まで鳴らした後に入れた無音は数えていないので、出した分を引いて0より下にしない
+        playback.pendingFrames = (std::max)(std::int64_t{ 0 }, playback.pendingFrames - count);
+        done += count;
+      }
     }
 
     // 最後まで鳴らし終えたらtrue
     bool isDrained(const PlaybackState& playback)
     {
-      return playback.sourceEnded && SDL_GetAudioStreamAvailable(playback.resampler) <= 0;
+      return playback.sourceEnded && playback.pendingFrames == 0 && SDL_GetAudioStreamAvailable(playback.resampler) <= 0;
     }
 
     // fromに倍率を掛けてtoへ足す
@@ -291,21 +379,53 @@ namespace Teller::Internal
         .apply = [this](double value) { volume = value; },
         .canSmooth = [] { return true; },
       })
+    , speedTransition({
+        .read = [this] { return speed; },
+        .apply = [this](double value) { speed = value; },
+        .canSmooth = [] { return true; },
+      })
+    , pitchTransition({
+        .read = [this] { return pitch; },
+        .apply = [this](double value) { pitch = value; },
+        .canSmooth = [] { return true; },
+      })
   {
   }
 
   void copyMixSettings(const MixSettings& from, MixSettings& to)
   {
     to.volume = from.volume;
+    to.speed = from.speed;
+    to.pitch = from.pitch;
     to.muted = from.muted;
+    to.keepPitch = from.keepPitch;
 
     // follow()は値を写した後に呼ぶ
     to.volumeTransition.follow(from.volumeTransition);
+    to.speedTransition.follow(from.speedTransition);
+    to.pitchTransition.follow(from.pitchTransition);
   }
 
   double gainOf(const MixSettings& settings)
   {
     return settings.muted ? 0.0 : settings.volume / 100.0;
+  }
+
+  bool acceptsRate(double percent, bool& warned, [[maybe_unused]] const char* where)
+  {
+    // NaNも弾くよう、範囲内かどうかを否定する形で比べる
+    if (percent >= minRatePercent && percent <= maxRatePercent)
+    {
+      return true;
+    }
+#ifndef NDEBUG
+    if (!warned)
+    {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s needs a value from 1 to 10000 percent, but %g percent was given, so nothing is changed", where, percent);
+    }
+#endif
+    warned = true;
+    return false;
   }
 
   // グローバル変数の初期化から呼ばれるので、SDL3には触れない
@@ -322,6 +442,7 @@ namespace Teller::Internal
 
   PlaybackState::PlaybackState(std::shared_ptr<const SoundFile> file)
     : file(std::move(file))
+    , pitchStage(outputFrequency)
   {
   }
 
@@ -495,7 +616,7 @@ namespace Teller::Internal
         {
           continue;
         }
-        decodeCycle(*playback, frames, state.scratch);
+        renderCycle(*playback, frames, speedRatioOf(playback->settings, channel->settings), pitchFactorOf(playback->settings, channel->settings), state);
         addWithGain(channel->mixed, playback->cycle, playback->appliedGain, gainOf(playback->settings), frames);
       }
 

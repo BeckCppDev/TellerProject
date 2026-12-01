@@ -50,6 +50,7 @@ namespace Teller
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: smooth() needs a time of 0 or more, but %g was given, so nothing is changed", time.value());
       }
 #endif
+      rejected_ = true;
       return;
     }
 
@@ -64,6 +65,7 @@ namespace Teller
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Change: smooth() needs a LoopCtrl, but there is none, so nothing is changed");
       }
 #endif
+      rejected_ = true;
       return;
     }
 

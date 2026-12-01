@@ -5,6 +5,7 @@
 #include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Pixels.hpp>
 
+#include <concepts>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -155,6 +156,10 @@ namespace Teller
     // 最初はfalse
     [[nodiscard]] virtual bool isResizable() const;
     virtual void setResizable(bool resizable);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setResizable(T) = delete;
 
     // 最初はResize::scale
     [[nodiscard]] virtual Resize getResizeMode() const;
@@ -164,6 +169,9 @@ namespace Teller
     // 最初はtrue
     [[nodiscard]] virtual bool isBordered() const;
     virtual void setBordered(bool bordered);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setBordered(T) = delete;
 
     // 最初はFullscreenMode::windowed
     // ウインドウに戻すと、全画面にする前のウインドウの中心の位置と大きさに戻る
@@ -175,6 +183,9 @@ namespace Teller
     // 最初はfalse
     [[nodiscard]] virtual bool isAlwaysOnTop() const;
     virtual void setAlwaysOnTop(bool alwaysOnTop);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setAlwaysOnTop(T) = delete;
 
     // 最初はCloseBehavior::quit
     [[nodiscard]] virtual CloseBehavior getCloseBehavior() const;

@@ -8,6 +8,7 @@
 #include <Teller/Units/LettersPerSecond.hpp>
 #include <Teller/Units/Pixels.hpp>
 
+#include <concepts>
 #include <memory>
 
 namespace Teller
@@ -72,17 +73,33 @@ namespace Teller
     // 最初はfalse
     [[nodiscard]] virtual bool isAntialias() const;
     virtual void setAntialias(bool antialias);
+    // 番号などの数がtrueやfalseとして扱われないよう、bool以外を渡すとコンパイルエラーにする
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setAntialias(T) = delete;
 
     // 以下の4つは最初はfalseで、タグで外すことはできない
     // 太字は太さを大きさの10分の1だけ足す
     [[nodiscard]] virtual bool isBold() const;
     virtual void setBold(bool bold);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setBold(T) = delete;
     [[nodiscard]] virtual bool isItalic() const;
     virtual void setItalic(bool italic);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setItalic(T) = delete;
     [[nodiscard]] virtual bool isUnderline() const;
     virtual void setUnderline(bool underline);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setUnderline(T) = delete;
     [[nodiscard]] virtual bool isStrikethrough() const;
     virtual void setStrikethrough(bool strikethrough);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setStrikethrough(T) = delete;
 
     // 文全体を囲む箱のどの点を、文の位置(Text::setX()・setY())に合わせるか
     // 各行の横のそろえ方も、これに従う
@@ -97,6 +114,9 @@ namespace Teller
     // 最初はfalse
     [[nodiscard]] virtual bool isWrap() const;
     virtual void setWrap(bool wrap);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setWrap(T) = delete;
 
   private:
     friend class Text;

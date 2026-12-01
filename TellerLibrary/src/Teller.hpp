@@ -4,6 +4,7 @@
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Audio/Audio.hpp>
 #include <Teller/Audio/Channel.hpp>
+#include <Teller/Audio/SpeedChange.hpp>
 #include <Teller/Graphics/Image.hpp>
 #include <Teller/Graphics/Layer.hpp>
 #include <Teller/Input/ButtonState.hpp>
@@ -23,6 +24,7 @@
 #include <Teller/Units/LettersPerSecond.hpp>
 #include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Number.hpp>
+#include <Teller/Units/Octaves.hpp>
 #include <Teller/Units/Pixels.hpp>
 #include <Teller/Units/Time.hpp>
 #include <Teller/Window/Window.hpp>
