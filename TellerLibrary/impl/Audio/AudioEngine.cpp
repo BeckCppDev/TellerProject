@@ -5,6 +5,7 @@
 #include <Loop/ClockInternal.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -17,7 +18,7 @@
 // 2. 再生ごとのSDL_AudioStreamで48000Hzへ変換し、速度も変える
 //    必要な量より多く入れてから取り出し、終端ではフラッシュする
 // 3. 再生ごとのPitchStageで高さを変える
-//    PitchStageは遅れて出すので、鳴らし始めにその分を先に入れ、出す音を再生の位置に合わせる
+//    PitchStageは遅れて出すので、鳴らし始めと位置を飛ばした直後にその分を先に入れ、出す音を再生の位置に合わせる
 // 4. 再生ごとのEffectStageで、その再生のエフェクトをかける
 // 5. 再生の音量を掛けてチャンネルごとに足す
 //    音量とミュートはエフェクトの後に掛けるので、ミュートすればエフェクトの響きも消える
@@ -41,6 +42,9 @@ namespace Teller::Internal
     // 速度と高さの倍率を変える間隔
     // 周期の途中でも少しずつ変え、.smooth()で変えている音が段になって聞こえないようにする
     constexpr int controlFrames = 256;
+
+    // 位置を飛ばすときに、前の音を絞るフレーム数と、飛んだ先の音を戻すフレーム数
+    constexpr int seekFadeFrames = 128;
 
     // 出力機器のキューに保つ量を周期の数で表す
     // 少ないと途切れやすく、多いと遅延が増える
@@ -143,11 +147,13 @@ namespace Teller::Internal
       return stream;
     }
 
-    bool playTrack(MIX_Track* track, int loops, bool haltWhenExhausted)
+    // startFrameはファイルの周波数のフレーム数で、そこから鳴らす
+    bool playTrack(MIX_Track* track, int loops, bool haltWhenExhausted, std::int64_t startFrame = 0)
     {
       const SDL_PropertiesID options = SDL_CreateProperties();
       SDL_SetNumberProperty(options, MIX_PROP_PLAY_LOOPS_NUMBER, loops);
       SDL_SetBooleanProperty(options, MIX_PROP_PLAY_HALT_WHEN_EXHAUSTED_BOOLEAN, haltWhenExhausted);
+      SDL_SetNumberProperty(options, MIX_PROP_PLAY_START_FRAME_NUMBER, startFrame);
       const bool played = MIX_PlayTrack(track, options);
       SDL_DestroyProperties(options);
       return played;
@@ -242,39 +248,178 @@ namespace Teller::Internal
       }
     }
 
+    // ファイルの長さ(秒)で、分からないときは負
+    double durationOf(const PlaybackState& playback)
+    {
+      const SoundFile& file = *playback.file;
+      return file.frames < 0 ? -1.0 : static_cast<double>(file.frames) / file.frequency;
+    }
+
+    // 48000Hzでframesフレーム鳴らした分だけ、再生位置をファイルの中の時間で進める
+    void advancePosition(PlaybackState& playback, int frames)
+    {
+      playback.position += frames * static_cast<double>(playback.resamplerRatio) / outputFrequency;
+      const double duration = durationOf(playback);
+      if (duration <= 0.0)
+      {
+        return;
+      }
+      if (playback.loop)
+      {
+        playback.position = std::fmod(playback.position, duration);
+      }
+      else
+      {
+        playback.position = (std::min)(playback.position, duration);
+      }
+    }
+
+    struct Rates
+    {
+      double speedStart;
+      double speedEnd;
+      double pitchStart;
+      double pitchEnd;
+
+      // progressは周期の中の割合
+      [[nodiscard]] double speedAt(double progress) const
+      {
+        return speedStart + (speedEnd - speedStart) * progress;
+      }
+
+      [[nodiscard]] double pitchAt(double progress) const
+      {
+        return pitchStart + (pitchEnd - pitchStart) * progress;
+      }
+    };
+
+    // PitchStageの遅れの分を先に入れ、出てきた分を捨てる
+    // PitchStageは常に1フレーム分先を読んでいるので、最後まで読んだことは最後の音を出す前に分かる
+    void prime(PlaybackState& playback, double speed, double pitch, Engine& state)
+    {
+      playback.primed = true;
+      applySpeed(playback, speed);
+      pullConverted(playback, PitchStage::delayFrames, state.converted, state.scratch);
+      state.discarded.resize(state.converted.size());
+      playback.pitchStage.process(state.converted.data(), state.discarded.data(), PitchStage::delayFrames, pitch);
+    }
+
+    // playback.cycleのfromフレーム目からtoフレーム目の手前までを作る
+    // framesは周期のフレーム数で、速度と高さの倍率を周期の中の割合で決めるのに使う
+    // advanceがfalseなら再生位置を進めない
+    void renderRange(PlaybackState& playback, int from, int to, int frames, const Rates& rates, bool advance, Engine& state)
+    {
+      for (int done = from; done < to;)
+      {
+        const int count = (std::min)(controlFrames, to - done);
+        const double progress = static_cast<double>(done + count) / frames;
+        applySpeed(playback, rates.speedAt(progress));
+        pullConverted(playback, count, state.converted, state.scratch);
+        float* out = playback.cycle.data() + static_cast<std::size_t>(done) * outputChannels;
+        playback.pitchStage.process(state.converted.data(), out, count, rates.pitchAt(progress));
+
+        // 最後まで鳴らした後に入れた無音は数えていないので、出した分を引いて0より下にしない
+        playback.pendingFrames = (std::max)(std::int64_t{ 0 }, playback.pendingFrames - count);
+        if (advance)
+        {
+          advancePosition(playback, count);
+        }
+        done += count;
+      }
+    }
+
+    // seekPlayback()で動かした位置から読み直す
+    void applySeek(PlaybackState& playback)
+    {
+      playback.seekPending = false;
+      SDL_ClearAudioStream(playback.resampler);
+      playback.pitchStage.reset();
+      playback.primed = false;
+      playback.pendingFrames = 0;
+
+      const SoundFile& file = *playback.file;
+      const double duration = durationOf(playback);
+      if (!playback.loop && duration >= 0.0 && playback.position >= duration)
+      {
+        playback.sourceEnded = true;
+        return;
+      }
+
+      // 秒をフレームに直したときの小数の誤差で1フレームずれないよう、四捨五入する
+      std::int64_t startFrame = std::llround(playback.position * file.frequency);
+      if (file.frames > 0)
+      {
+        startFrame = (std::min)(startFrame, file.frames - 1);
+      }
+      if (!playTrack(playback.source, 0, true, startFrame))
+      {
+        logError("MIX_PlayTrack");
+        playback.sourceEnded = true;
+        return;
+      }
+      playback.sourceEnded = false;
+
+      // 1フレームも読めない音と取り違えないよう、飛ばした所までは読んだものとして数える
+      playback.decodedFrames = startFrame;
+    }
+
     // その周期の分を作ってplayback.cycleに入れる
     // 速度と高さの倍率は、前の周期の終わりの値から、この周期の終わりの値へ少しずつ変える
     void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, Engine& state)
     {
-      const double speedStart = playback.appliedSpeed < 0.0 ? speedEnd : playback.appliedSpeed;
-      const double pitchStart = playback.appliedPitch < 0.0 ? pitchEnd : playback.appliedPitch;
+      const Rates rates
+      {
+        .speedStart = playback.appliedSpeed < 0.0 ? speedEnd : playback.appliedSpeed,
+        .speedEnd = speedEnd,
+        .pitchStart = playback.appliedPitch < 0.0 ? pitchEnd : playback.appliedPitch,
+        .pitchEnd = pitchEnd,
+      };
       playback.appliedSpeed = speedEnd;
       playback.appliedPitch = pitchEnd;
+      playback.cycle.resize(static_cast<std::size_t>(frames) * outputChannels);
 
-      // PitchStageの遅れの分を先に入れ、出てきた分を捨てる
-      // PitchStageは常に1フレーム分先を読んでいるので、最後まで読んだことは最後の音を出す前に分かる
-      if (!playback.primed)
+      int done = 0;
+      bool fadeIn = false;
+      if (playback.seekPending)
       {
-        playback.primed = true;
-        applySpeed(playback, speedStart);
-        pullConverted(playback, PitchStage::delayFrames, state.converted, state.scratch);
-        state.discarded.resize(state.converted.size());
-        playback.pitchStage.process(state.converted.data(), state.discarded.data(), PitchStage::delayFrames, pitchStart);
+        // 前の周期から続けて鳴らしている音は、短く絞ってから飛ぶ
+        if (playback.renderedLastCycle && playback.primed)
+        {
+          done = (std::min)(seekFadeFrames, frames);
+          renderRange(playback, 0, done, frames, rates, false, state);
+          for (int frame = 0; frame < done; ++frame)
+          {
+            const double gain = static_cast<double>(done - frame - 1) / done;
+            for (int channel = 0; channel < outputChannels; ++channel)
+            {
+              float& sample = playback.cycle[static_cast<std::size_t>(frame) * outputChannels + channel];
+              sample = static_cast<float>(sample * gain);
+            }
+          }
+          fadeIn = true;
+        }
+        applySeek(playback);
       }
 
-      playback.cycle.resize(static_cast<std::size_t>(frames) * outputChannels);
-      for (int done = 0; done < frames;)
+      if (!playback.primed)
       {
-        const int count = (std::min)(controlFrames, frames - done);
-        const double progress = static_cast<double>(done + count) / frames;
-        applySpeed(playback, speedStart + (speedEnd - speedStart) * progress);
-        pullConverted(playback, count, state.converted, state.scratch);
-        float* out = playback.cycle.data() + static_cast<std::size_t>(done) * outputChannels;
-        playback.pitchStage.process(state.converted.data(), out, count, pitchStart + (pitchEnd - pitchStart) * progress);
+        const double progress = static_cast<double>(done) / frames;
+        prime(playback, rates.speedAt(progress), rates.pitchAt(progress), state);
+      }
+      renderRange(playback, done, frames, frames, rates, true, state);
 
-        // 最後まで鳴らした後に入れた無音は数えていないので、出した分を引いて0より下にしない
-        playback.pendingFrames = (std::max)(std::int64_t{ 0 }, playback.pendingFrames - count);
-        done += count;
+      if (fadeIn)
+      {
+        const int length = (std::min)(seekFadeFrames, frames - done);
+        for (int frame = 0; frame < length; ++frame)
+        {
+          const double gain = static_cast<double>(frame + 1) / length;
+          for (int channel = 0; channel < outputChannels; ++channel)
+          {
+            float& sample = playback.cycle[static_cast<std::size_t>(done + frame) * outputChannels + channel];
+            sample = static_cast<float>(sample * gain);
+          }
+        }
       }
     }
 
@@ -407,6 +552,26 @@ namespace Teller::Internal
         .apply = [this](double value) { highPass = value; },
         .canSmooth = [] { return true; },
       })
+    , delayTimeTransition({
+        .read = [this] { return delayTime; },
+        .apply = [this](double value) { delayTime = value; },
+        .canSmooth = [] { return true; },
+      })
+    , delayFeedbackTransition({
+        .read = [this] { return delayFeedback; },
+        .apply = [this](double value) { delayFeedback = value; },
+        .canSmooth = [] { return true; },
+      })
+    , reverbSizeTransition({
+        .read = [this] { return reverbSize; },
+        .apply = [this](double value) { reverbSize = value; },
+        .canSmooth = [] { return true; },
+      })
+    , reverbMixTransition({
+        .read = [this] { return reverbMix; },
+        .apply = [this](double value) { reverbMix = value; },
+        .canSmooth = [] { return true; },
+      })
   {
   }
 
@@ -420,6 +585,10 @@ namespace Teller::Internal
     to.pan = from.pan;
     to.lowPass = from.lowPass;
     to.highPass = from.highPass;
+    to.delayTime = from.delayTime;
+    to.delayFeedback = from.delayFeedback;
+    to.reverbSize = from.reverbSize;
+    to.reverbMix = from.reverbMix;
 
     // follow()は値を写した後に呼ぶ
     to.volumeTransition.follow(from.volumeTransition);
@@ -428,6 +597,10 @@ namespace Teller::Internal
     to.panTransition.follow(from.panTransition);
     to.lowPassTransition.follow(from.lowPassTransition);
     to.highPassTransition.follow(from.highPassTransition);
+    to.delayTimeTransition.follow(from.delayTimeTransition);
+    to.delayFeedbackTransition.follow(from.delayFeedbackTransition);
+    to.reverbSizeTransition.follow(from.reverbSizeTransition);
+    to.reverbMixTransition.follow(from.reverbMixTransition);
   }
 
   double gainOf(const MixSettings& settings)
@@ -555,6 +728,9 @@ namespace Teller::Internal
       return false;
     }
     file.frequency = spec.freq;
+
+    const Sint64 duration = MIX_GetAudioDuration(file.audio);
+    file.frames = duration >= 0 ? duration : -1;
     return true;
   }
 
@@ -590,6 +766,36 @@ namespace Teller::Internal
       return nullptr;
     }
     return playback;
+  }
+
+  void seekPlayback(PlaybackState& playback, double seconds)
+  {
+    const double duration = durationOf(playback);
+    double target = playback.position + seconds;
+    if (playback.loop && duration > 0.0)
+    {
+      target = std::fmod(target, duration);
+      if (target < 0.0)
+      {
+        target += duration;
+      }
+
+      // 足したときの丸めでちょうど末尾になったら、先頭にする
+      if (target >= duration)
+      {
+        target = 0.0;
+      }
+    }
+    else
+    {
+      target = (std::max)(target, 0.0);
+      if (duration >= 0.0)
+      {
+        target = (std::min)(target, duration);
+      }
+    }
+    playback.position = target;
+    playback.seekPending = true;
   }
 
   void openOutputDevice()
@@ -657,17 +863,19 @@ namespace Teller::Internal
       {
         if (playback->paused)
         {
+          playback->renderedLastCycle = false;
           continue;
         }
         renderCycle(*playback, frames, speedRatioOf(playback->settings, channel->settings), pitchFactorOf(playback->settings, channel->settings), state);
+        playback->renderedLastCycle = true;
         playback->effects.process(playback->cycle.data(), frames, playback->settings);
         addWithGain(channel->mixed, playback->cycle, playback->appliedGain, gainOf(playback->settings), frames);
       }
 
-      // 最後まで鳴り終わった再生を消し、番号を空き番にする
+      // 最後まで鳴り終わり、DelayとReverbの響きも消えた再生を消し、番号を空き番にする
       std::erase_if(audio->playbacks, [](const auto& entry)
       {
-        return !entry.second->paused && isDrained(*entry.second);
+        return !entry.second->paused && isDrained(*entry.second) && !entry.second->effects.hasTail();
       });
     }
 

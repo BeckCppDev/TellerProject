@@ -4,6 +4,7 @@
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Octaves.hpp>
+#include <Teller/Units/Time.hpp>
 
 #include <concepts>
 #include <memory>
@@ -130,6 +131,52 @@ namespace Teller
     // trueが1Hzとして扱われないようboolを弾く
     template <std::same_as<bool> T>
     Change setHighPass(T) = delete;
+
+    // Delayの繰り返す間隔(ms)で、最初は300
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getDelayTime() const;
+
+    // 単位のない数値はミリ秒として受け取り、1_secのように秒でも渡せる
+    // 1〜5000msの外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setDelayTime(Milliseconds time);
+
+    // Delayの繰り返す音の大きさ(%)で、最初は0
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getDelayFeedback() const;
+
+    // 1回目の繰り返しを元の音のpercent%にし、その後も前の繰り返しのpercent%で繰り返す
+    // 0にすると、残っている繰り返しが出切ってから外れ、100にすると小さくならずに続く
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setDelayFeedback(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setDelayFeedback(T) = delete;
+
+    // Reverbの部屋の広さ(%)で、最初は50
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getReverbSize() const;
+
+    // 大きいほど長く響く
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setReverbSize(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setReverbSize(T) = delete;
+
+    // Reverbの響きの大きさ(%)で、最初は0
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getReverbMix() const;
+
+    // 元の音と響きを混ぜる割合で、30なら元の音70%と響き30%、100なら響きだけになる
+    // 0にすると外れる
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setReverbMix(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setReverbMix(T) = delete;
 
   private:
     friend class Audio;

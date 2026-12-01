@@ -43,6 +43,9 @@ namespace Teller::Internal
     // ファイルのサンプリング周波数
     int frequency = 0;
 
+    // ファイルの長さ(ファイルの周波数のフレーム数)で、分からないときは負
+    std::int64_t frames = -1;
+
     // 読み込みを試すのは1回だけ
     bool loadAttempted = false;
   };
@@ -75,6 +78,14 @@ namespace Teller::Internal
     double lowPass = 0.0;
     double highPass = 0.0;
 
+    // Delayの間隔(ms)と、繰り返す音の大きさ(%)
+    double delayTime = 300.0;
+    double delayFeedback = 0.0;
+
+    // Reverbの部屋の広さと響きの大きさ(%)
+    double reverbSize = 50.0;
+    double reverbMix = 0.0;
+
     // 上の値を参照するので、値より後に並べる
     Transition volumeTransition;
     Transition speedTransition;
@@ -84,6 +95,11 @@ namespace Teller::Internal
     // 外れているときは、受け付ける範囲のうち何も削らない側の端から.smooth()を始める
     Transition lowPassTransition;
     Transition highPassTransition;
+
+    Transition delayTimeTransition;
+    Transition delayFeedbackTransition;
+    Transition reverbSizeTransition;
+    Transition reverbMixTransition;
   };
 
   // fromが.smooth()で変わっている途中なら、toも同じ時刻に目標へ着く
@@ -108,6 +124,10 @@ namespace Teller::Internal
   // LowPassとHighPassが受け付ける周波数の範囲(Hz)
   inline constexpr double minFilterHertz = 20.0;
   inline constexpr double maxFilterHertz = 20000.0;
+
+  // Delayの間隔が受け付ける範囲(ms)
+  inline constexpr double minDelayMilliseconds = 1.0;
+  inline constexpr double maxDelayMilliseconds = 5000.0;
 
   // minからmaxの外の値、NaN、無限大はfalseを返し、warnedがfalseなら警告を出してtrueにする
   // whereは警告の文の先頭に入れるクラスと関数の名前で、unitは警告の文で値の後に付ける単位
@@ -191,6 +211,16 @@ namespace Teller::Internal
     bool paused = false;
     bool loop = false;
 
+    // 今の再生位置で、ファイルの中の時間(秒)
+    double position = 0.0;
+
+    // seekPlayback()で動かした位置へ、次に音を作るときに飛ぶならtrue
+    bool seekPending = false;
+
+    // 前の周期に音を作ったか
+    // 一時停止していたときは、位置を飛ばす前の音を絞らなくてよい
+    bool renderedLastCycle = false;
+
     MixSettings settings;
 
     // ChannelState::appliedGainと同じ
@@ -232,6 +262,12 @@ namespace Teller::Internal
   // 最初から鳴らし始めた再生を作る
   // 失敗したときはログを出してnullptrを返す
   [[nodiscard]] std::unique_ptr<PlaybackState> createPlayback(const std::shared_ptr<const SoundFile>& file);
+
+  // 再生位置をseconds秒動かす
+  // 先頭より前は、ループしない音は0、ループする音は末尾の側へ回り込む
+  // 末尾を越えたら、ループしない音は最後まで鳴ったときと同じ扱いになり、ループする音は先頭の側へ回り込む
+  // 実際に飛ぶのは次に音を作るときで、positionはすぐに変わる
+  void seekPlayback(PlaybackState& playback, double seconds);
 
   // 出力機器をまだ開いていなければ開く
   // 開けなくても音は作り続けるので、play()は失敗にしない

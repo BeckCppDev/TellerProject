@@ -1,23 +1,39 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace freeverb
+{
+  class RevModel;
+}
 
 namespace Teller::Internal
 {
   struct MixSettings;
 
   // 再生1つかチャンネル1つ分のエフェクト
-  // LowPass、HighPass、左右の位置の順にかける
+  // LowPass、HighPass、Delay、Reverb、左右の位置の順にかける
   // 値は前の周期の終わりの値から少しずつ変え、急な変化でプツッと鳴らないようにする
   // 全てのエフェクトが外れている間は音に触れない
   class EffectStage
   {
   public:
     explicit EffectStage(double sampleRate);
+    ~EffectStage();
+
+    EffectStage(const EffectStage&) = delete;
+    EffectStage& operator=(const EffectStage&) = delete;
 
     // samplesは左右を交互に並べたframesフレームのステレオで、エフェクトをかけた音で上書きする
     // framesは1以上で渡す
     void process(float* samples, int frames, const MixSettings& settings);
+
+    // DelayかReverbの響きが、まだ聞こえる大きさで残っていればtrue
+    // 入れる音がなくなっても、これがtrueの間はprocess()を呼び続ける
+    [[nodiscard]] bool hasTail() const;
 
   private:
     // LowPassかHighPassの1つ分の状態
@@ -45,10 +61,61 @@ namespace Teller::Internal
       highPass,
     };
 
+    struct Delay
+    {
+      // 前の周期の終わりの間隔(ms)と、繰り返す音の大きさ(%)
+      double appliedTime = 0.0;
+      double appliedFeedback = 0.0;
+
+      // 次に繰り返す音を書く、左右を交互に並べたリングバッファー
+      // 長さは間隔に足りるよう、必要になったときに伸ばす
+      std::vector<float> buffer;
+      int capacity = 0;
+      int writeAt = 0;
+
+      // 聞こえない大きさの音を続けて書いたフレーム数
+      // 間隔より長くなれば、バッファーから聞こえる音はもう出ない
+      std::int64_t silentFrames = 0;
+
+      // バッファーを使っているか
+      bool active = false;
+    };
+
+    struct Reverb
+    {
+      // 前の周期の終わりの部屋の広さと響きの大きさ(%)
+      double appliedSize = 0.0;
+      double appliedMix = 0.0;
+
+      // 最初に響きの大きさを0より大きくしたときに作る
+      std::unique_ptr<freeverb::RevModel> model;
+
+      // modelに設定した部屋の広さ
+      double designedSize = -1.0;
+
+      // 響きが聞こえない大きさまで消えたか
+      bool drained = true;
+
+      // 響きだけの音
+      std::vector<float> wet;
+    };
+
     // hertzが0なら外す
     void applyFilter(Filter& filter, FilterKind kind, float* samples, int frames, double hertz);
 
     void design(Filter& filter, double hertz) const;
+
+    // feedbackが0で、前の繰り返しが出切ったら外す
+    void applyDelay(float* samples, int frames, double timeMilliseconds, double feedback);
+
+    // バッファーの長さをframes以上にし、書いてある音の並びは保つ
+    void growDelay(int frames);
+
+    // バッファーから聞こえる音がもう出ないならtrue
+    [[nodiscard]] bool isDelayDrained() const;
+
+    // mixが0なら外す
+    void applyReverb(float* samples, int frames, double size, double mix);
 
     void applyPan(float* samples, int frames, double pan);
 
@@ -56,6 +123,8 @@ namespace Teller::Internal
 
     Filter lowPass_;
     Filter highPass_;
+    Delay delay_;
+    Reverb reverb_;
 
     // 前の周期の終わりの左右の位置
     double appliedPan_ = 0.0;

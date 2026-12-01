@@ -33,6 +33,12 @@ namespace Teller
       return value_;
     }
 
+    // -1_secは1_secに-を付けた式になる
+    [[nodiscard]] constexpr Seconds operator-() const noexcept
+    {
+      return Seconds(-value_);
+    }
+
   private:
     double value_;
   };
@@ -56,6 +62,11 @@ namespace Teller
     [[nodiscard]] constexpr double value() const noexcept
     {
       return value_;
+    }
+
+    [[nodiscard]] constexpr Milliseconds operator-() const noexcept
+    {
+      return Milliseconds(-value_);
     }
 
   private:

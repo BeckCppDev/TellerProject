@@ -82,6 +82,8 @@ target_sources(TellerLibrary
     impl/Units/TruncatedPixels.hpp
     impl/Window/Window.cpp
     impl/Window/WindowInternal.hpp
+    third_party/freeverb/freeverb.cpp
+    third_party/freeverb/freeverb.hpp
     third_party/smbPitchShift/smbPitchShift.cpp
     third_party/smbPitchShift/smbPitchShift.hpp
 )

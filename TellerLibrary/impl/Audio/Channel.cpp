@@ -140,4 +140,64 @@ namespace Teller
   {
     state_->settings.highPassTransition.setNow(0.0);
   }
+
+  double Channel::getDelayTime() const
+  {
+    return state_->settings.delayTime;
+  }
+
+  Change Channel::setDelayTime(Milliseconds time)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(time.value(), Internal::minDelayMilliseconds, Internal::maxDelayMilliseconds, warned, "Teller::Channel: setDelayTime()", " ms"))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.delayTimeTransition, time.value());
+  }
+
+  double Channel::getDelayFeedback() const
+  {
+    return state_->settings.delayFeedback;
+  }
+
+  Change Channel::setDelayFeedback(double percent)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, warned, "Teller::Channel: setDelayFeedback()", ""))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.delayFeedbackTransition, percent);
+  }
+
+  double Channel::getReverbSize() const
+  {
+    return state_->settings.reverbSize;
+  }
+
+  Change Channel::setReverbSize(double percent)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, warned, "Teller::Channel: setReverbSize()", ""))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.reverbSizeTransition, percent);
+  }
+
+  double Channel::getReverbMix() const
+  {
+    return state_->settings.reverbMix;
+  }
+
+  Change Channel::setReverbMix(double percent)
+  {
+    static bool warned = false;
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, warned, "Teller::Channel: setReverbMix()", ""))
+    {
+      return Change(std::vector<Internal::Transition*>{}, 0.0);
+    }
+    return Change(state_->settings.reverbMixTransition, percent);
+  }
 }

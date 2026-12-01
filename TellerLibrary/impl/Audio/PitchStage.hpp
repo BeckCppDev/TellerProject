@@ -30,6 +30,9 @@ namespace Teller::Internal
     // factorは高さの倍率
     void process(const float* in, float* out, int frames, double factor);
 
+    // 入れた音と計算の途中の値を消し、作ったときと同じ状態に戻す
+    void reset();
+
   private:
     // フレーム1つ分の音が溜まるたびに呼ぶ
     void endFrame(double factor);

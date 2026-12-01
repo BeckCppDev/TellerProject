@@ -81,6 +81,21 @@ namespace Teller::Internal
     }
   }
 
+  void PitchStage::reset()
+  {
+    for (int channel = 0; channel < channels; ++channel)
+    {
+      std::fill(history_[channel].begin(), history_[channel].end(), 0.0f);
+      std::fill(shifted_[channel].begin(), shifted_[channel].end(), 0.0f);
+    }
+    writeAt_ = frameStartAt;
+
+    // 次に高さを変え始めるときに、smb::PitchShifterの状態も消す
+    running_ = false;
+    mix_ = 0.0;
+    mixTarget_ = 0.0;
+  }
+
   void PitchStage::endFrame(double factor)
   {
     const bool shifting = factor != 1.0;

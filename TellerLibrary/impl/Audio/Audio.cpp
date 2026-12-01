@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,12 @@ namespace Teller::Internal
     Warned panWarned;
     Warned lowPassWarned;
     Warned highPassWarned;
+    Warned delayTimeWarned;
+    Warned delayFeedbackWarned;
+    Warned reverbSizeWarned;
+    Warned reverbMixWarned;
+    Warned seekWarned;
+    Warned positionWarned;
 
     // 使えない番号は警告を出してnullptrを返す
     PlaybackState* findOrWarn(const AudioState& state, int id, Warned& warned, const char* function, const char* result)
@@ -72,6 +79,23 @@ namespace Teller::Internal
       {
         volumeWarned.outOfRange = true;
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Audio: setVolume() needs a value from 0 to 100, but %g was given, so nothing is changed", percent);
+      }
+#endif
+      return false;
+    }
+
+    // NaNと無限大は警告を出してfalseを返す
+    bool acceptsSeek(double seconds)
+    {
+      if (std::isfinite(seconds))
+      {
+        return true;
+      }
+#ifndef NDEBUG
+      if (!seekWarned.outOfRange)
+      {
+        seekWarned.outOfRange = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Audio: seek() needs a finite time, but %g was given, so nothing is changed", seconds);
       }
 #endif
       return false;
@@ -238,6 +262,18 @@ namespace Teller
     for (const auto& [id, playback] : state_->playbacks)
     {
       playback->paused = false;
+    }
+  }
+
+  void Audio::seek(Seconds time)
+  {
+    if (!Internal::acceptsSeek(time.value()))
+    {
+      return;
+    }
+    for (const auto& [id, playback] : state_->playbacks)
+    {
+      Internal::seekPlayback(*playback, time.value());
     }
   }
 
@@ -413,6 +449,62 @@ namespace Teller
     }
   }
 
+  double Audio::getDelayTime() const
+  {
+    return state_->settings.delayTime;
+  }
+
+  Change Audio::setDelayTime(Milliseconds time)
+  {
+    if (!Internal::acceptsRange(time.value(), Internal::minDelayMilliseconds, Internal::maxDelayMilliseconds, Internal::delayTimeWarned.outOfRange, "Teller::Audio: setDelayTime()", " ms"))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::delayTimeTransition), time.value());
+  }
+
+  double Audio::getDelayFeedback() const
+  {
+    return state_->settings.delayFeedback;
+  }
+
+  Change Audio::setDelayFeedback(double percent)
+  {
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, Internal::delayFeedbackWarned.outOfRange, "Teller::Audio: setDelayFeedback()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::delayFeedbackTransition), percent);
+  }
+
+  double Audio::getReverbSize() const
+  {
+    return state_->settings.reverbSize;
+  }
+
+  Change Audio::setReverbSize(double percent)
+  {
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, Internal::reverbSizeWarned.outOfRange, "Teller::Audio: setReverbSize()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::reverbSizeTransition), percent);
+  }
+
+  double Audio::getReverbMix() const
+  {
+    return state_->settings.reverbMix;
+  }
+
+  Change Audio::setReverbMix(double percent)
+  {
+    if (!Internal::acceptsRange(percent, 0.0, 100.0, Internal::reverbMixWarned.outOfRange, "Teller::Audio: setReverbMix()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(Internal::transitionsOf(*state_, &Internal::MixSettings::reverbMixTransition), percent);
+  }
+
   // 番号はここでは調べず、PlayingAudioの関数を呼んだときに調べる
   PlayingAudio Audio::operator[](int id)
   {
@@ -452,9 +544,26 @@ namespace Teller
     }
   }
 
+  // 番号を調べてから値を調べる
+  void PlayingAudio::seek(Seconds time)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::seekWarned, "seek", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsSeek(time.value()))
+    {
+      return;
+    }
+    Internal::seekPlayback(*playback, time.value());
+  }
+
   bool PlayingAudio::isPlaying() const
   {
     return state_->playbacks.contains(id_);
+  }
+
+  double PlayingAudio::getPosition() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::positionWarned, "getPosition", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->position;
   }
 
   double PlayingAudio::getVolume() const
@@ -601,5 +710,69 @@ namespace Teller
     {
       playback->settings.highPassTransition.setNow(0.0);
     }
+  }
+
+  double PlayingAudio::getDelayTime() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::delayTimeWarned, "getDelayTime", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.delayTime;
+  }
+
+  Change PlayingAudio::setDelayTime(Milliseconds time)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::delayTimeWarned, "setDelayTime", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(time.value(), Internal::minDelayMilliseconds, Internal::maxDelayMilliseconds, Internal::delayTimeWarned.outOfRange, "Teller::Audio: setDelayTime()", " ms"))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.delayTimeTransition, time.value());
+  }
+
+  double PlayingAudio::getDelayFeedback() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::delayFeedbackWarned, "getDelayFeedback", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.delayFeedback;
+  }
+
+  Change PlayingAudio::setDelayFeedback(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::delayFeedbackWarned, "setDelayFeedback", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(percent, 0.0, 100.0, Internal::delayFeedbackWarned.outOfRange, "Teller::Audio: setDelayFeedback()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.delayFeedbackTransition, percent);
+  }
+
+  double PlayingAudio::getReverbSize() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::reverbSizeWarned, "getReverbSize", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.reverbSize;
+  }
+
+  Change PlayingAudio::setReverbSize(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::reverbSizeWarned, "setReverbSize", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(percent, 0.0, 100.0, Internal::reverbSizeWarned.outOfRange, "Teller::Audio: setReverbSize()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.reverbSizeTransition, percent);
+  }
+
+  double PlayingAudio::getReverbMix() const
+  {
+    const Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::reverbMixWarned, "getReverbMix", "0 is returned");
+    return playback == nullptr ? 0.0 : playback->settings.reverbMix;
+  }
+
+  Change PlayingAudio::setReverbMix(double percent)
+  {
+    Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::reverbMixWarned, "setReverbMix", "nothing is changed");
+    if (playback == nullptr || !Internal::acceptsRange(percent, 0.0, 100.0, Internal::reverbMixWarned.outOfRange, "Teller::Audio: setReverbMix()", ""))
+    {
+      return Internal::noChange();
+    }
+    return Change(playback->settings.reverbMixTransition, percent);
   }
 }

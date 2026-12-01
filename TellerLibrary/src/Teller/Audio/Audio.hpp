@@ -5,6 +5,7 @@
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Units/NoLimit.hpp>
 #include <Teller/Units/Octaves.hpp>
+#include <Teller/Units/Time.hpp>
 
 #include <concepts>
 #include <memory>
@@ -29,9 +30,18 @@ namespace Teller
     void pause();
     void resume();
 
+    // 受け付ける値はAudioのseek()と同じ
+    void seek(Seconds time);
+
     // pause()している音もtrue
     // 鳴り終わった番号、空き番、範囲外、-1でも、警告を出さずにfalseを返す
     [[nodiscard]] bool isPlaying() const;
+
+    // 今の再生位置で、ファイルの中の時間(秒)
+    // 速度が200%なら、実際の1秒で2秒進む
+    // ループで先頭に戻ると0に戻る
+    // 番号が使えないときは警告を出して0を返す
+    [[nodiscard]] double getPosition() const;
 
     // ここから下のゲッターは、番号が使えないときは0かfalseを返す
     // セッターはこの再生の値だけを書き換え、Audioの番号なしの値と掛け算はしない
@@ -90,6 +100,27 @@ namespace Teller
     template <std::same_as<bool> T>
     Change setHighPass(T) = delete;
 
+    [[nodiscard]] double getDelayTime() const;
+    Change setDelayTime(Milliseconds time);
+
+    [[nodiscard]] double getDelayFeedback() const;
+    Change setDelayFeedback(double percent);
+
+    template <std::same_as<bool> T>
+    Change setDelayFeedback(T) = delete;
+
+    [[nodiscard]] double getReverbSize() const;
+    Change setReverbSize(double percent);
+
+    template <std::same_as<bool> T>
+    Change setReverbSize(T) = delete;
+
+    [[nodiscard]] double getReverbMix() const;
+    Change setReverbMix(double percent);
+
+    template <std::same_as<bool> T>
+    Change setReverbMix(T) = delete;
+
   private:
     friend class Audio;
 
@@ -138,8 +169,19 @@ namespace Teller
     virtual void pause();
     virtual void resume();
 
+    // 鳴っている全ての再生位置を、time秒動かす
+    // 正の値で進み、負の値で戻る
+    // 単位のない数値は秒として受け取り、500_msのようにミリ秒でも渡せる
+    // 先頭より前へ戻したときは、ループしない音は0から鳴らし、ループする音は末尾の側へ回り込む
+    // 末尾を越えたときは、ループしない音は最後まで鳴ったときと同じ扱いになり、ループする音は越えた分だけ先頭から回り込む
+    // pause()している音も動かせる
+    // 前の音を短く絞ってから飛ぶので、プツッと鳴らない
+    // NaNと無限大は警告を出して何もしない
+    virtual void seek(Seconds time);
+
     // 1つでも鳴っていればtrue
     // pause()している音も、鳴っているものとして数える
+    // DelayとReverbの響きは、最後まで鳴らした後も消えるまで鳴り、その間も鳴っているものとして数える
     [[nodiscard]] virtual bool isPlaying() const;
 
     // 次のplay()が返す番号
@@ -216,6 +258,8 @@ namespace Teller
     // ここから下はエフェクト
     // この音のものをかけた後に、チャンネルのものがかかる
     // 音量とミュートはエフェクトの後に掛かる
+    // DelayとReverbの響きは、最後まで鳴らした後も、16ビットの音で表せない大きさ(約-90dB)になるまで鳴る
+    // stop()は響きごと止める
 
     // 左右の位置で、最初は0
     // .smooth()で変えている途中は途中の値を返す
@@ -261,6 +305,52 @@ namespace Teller
     // trueが1Hzとして扱われないようboolを弾く
     template <std::same_as<bool> T>
     Change setHighPass(T) = delete;
+
+    // Delayの繰り返す間隔(ms)で、最初は300
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getDelayTime() const;
+
+    // 単位のない数値はミリ秒として受け取り、1_secのように秒でも渡せる
+    // 1〜5000msの外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setDelayTime(Milliseconds time);
+
+    // Delayの繰り返す音の大きさ(%)で、最初は0
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getDelayFeedback() const;
+
+    // 1回目の繰り返しを元の音のpercent%にし、その後も前の繰り返しのpercent%で繰り返す
+    // 0にすると、残っている繰り返しが出切ってから外れ、100にすると小さくならずに続く
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setDelayFeedback(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setDelayFeedback(T) = delete;
+
+    // Reverbの部屋の広さ(%)で、最初は50
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getReverbSize() const;
+
+    // 大きいほど長く響く
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setReverbSize(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setReverbSize(T) = delete;
+
+    // Reverbの響きの大きさ(%)で、最初は0
+    // .smooth()で変えている途中は途中の値を返す
+    [[nodiscard]] virtual double getReverbMix() const;
+
+    // 元の音と響きを混ぜる割合で、30なら元の音70%と響き30%、100なら響きだけになる
+    // 0にすると外れる
+    // 0〜100の外の値、NaN、無限大は警告を出して何もしない
+    virtual Change setReverbMix(double percent);
+
+    // trueが1%として扱われないようboolを弾く
+    template <std::same_as<bool> T>
+    Change setReverbMix(T) = delete;
 
     // play()が返した番号で、鳴らしたもの1つを操作する
     [[nodiscard]] virtual PlayingAudio operator[](int id);
