@@ -210,10 +210,11 @@ namespace Teller::Internal
     // 最後まで鳴らした後に入れる無音は数えない
     std::int64_t pendingFrames = 0;
 
-    // 前の周期の終わりの、速度の倍率と高さの倍率
+    // 前の周期の終わりの、速度の倍率と高さの倍率と、.keepPitch()で速度による高さの変化を打ち消す倍率
     // 負なら1周期も作っていない
     double appliedSpeed = -1.0;
     double appliedPitch = -1.0;
+    double appliedCompensation = -1.0;
 
     // この周期の分の、48000Hzに変換した音
     std::vector<float> cycle;

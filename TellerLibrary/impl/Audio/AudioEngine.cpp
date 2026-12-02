@@ -19,6 +19,7 @@
 //    必要な量より多く入れてから取り出し、終端ではフラッシュする
 // 3. 再生ごとのPitchStageで高さを変える
 //    PitchStageは遅れて出すので、鳴らし始めと位置を飛ばした直後にその分を先に入れ、出す音を再生の位置に合わせる
+//    .keepPitch()で速度による高さの変化を打ち消す倍率は、2.で速度を変えた音と一緒に渡す
 // 4. 再生ごとのEffectStageで、その再生のエフェクトをかける
 // 5. 再生の音量を掛けてチャンネルごとに足す
 //    音量とミュートはエフェクトの後に掛けるので、ミュートすればエフェクトの響きも消える
@@ -210,22 +211,26 @@ namespace Teller::Internal
       return std::clamp(playback.speed / 100.0 * (channel.speed / 100.0), minRatio, maxRatio);
     }
 
-    // 高さの倍率を、ChannelとAudioの高さの掛け算で求める
-    // .keepPitch()を付けた側は、速度で変わる高さを打ち消す
-    double pitchFactorOf(const MixSettings& playback, const MixSettings& channel)
+    // setPitch()による高さの倍率を、ChannelとAudioの高さの掛け算で求める
+    double pitchOf(const MixSettings& playback, const MixSettings& channel)
     {
-      constexpr double minFactor = minRatePercent / 100.0;
-      constexpr double maxFactor = maxRatePercent / 100.0;
-      double factor = playback.pitch / 100.0 * (channel.pitch / 100.0);
+      return playback.pitch / 100.0 * (channel.pitch / 100.0);
+    }
+
+    // .keepPitch()を付けた側の、速度で変わる高さを打ち消す倍率
+    // 高さの倍率と分けてPitchStageに渡し、PitchStageが掛けて範囲に収める
+    double compensationOf(const MixSettings& playback, const MixSettings& channel)
+    {
+      double compensation = 1.0;
       if (playback.keepPitch)
       {
-        factor /= playback.speed / 100.0;
+        compensation /= playback.speed / 100.0;
       }
       if (channel.keepPitch)
       {
-        factor /= channel.speed / 100.0;
+        compensation /= channel.speed / 100.0;
       }
-      return std::clamp(factor, minFactor, maxFactor);
+      return compensation;
     }
 
     void applySpeed(PlaybackState& playback, double ratio)
@@ -288,6 +293,10 @@ namespace Teller::Internal
       double pitchStart;
       double pitchEnd;
 
+      // .keepPitch()で速度による高さの変化を打ち消す倍率
+      double compensationStart;
+      double compensationEnd;
+
       // progressは周期の中の割合
       [[nodiscard]] double speedAt(double progress) const
       {
@@ -298,17 +307,22 @@ namespace Teller::Internal
       {
         return pitchStart + (pitchEnd - pitchStart) * progress;
       }
+
+      [[nodiscard]] double compensationAt(double progress) const
+      {
+        return compensationStart + (compensationEnd - compensationStart) * progress;
+      }
     };
 
     // PitchStageの遅れの分を先に入れ、出てきた分を捨てる
     // PitchStageは常に1フレーム分先を読んでいるので、最後まで読んだことは最後の音を出す前に分かる
-    void prime(PlaybackState& playback, double speed, double pitch, Engine& state)
+    void prime(PlaybackState& playback, double speed, double pitch, double compensation, Engine& state)
     {
       playback.primed = true;
       applySpeed(playback, speed);
       pullConverted(playback, PitchStage::delayFrames, state.converted, state.scratch);
       state.discarded.resize(state.converted.size());
-      playback.pitchStage.process(state.converted.data(), state.discarded.data(), PitchStage::delayFrames, pitch);
+      playback.pitchStage.process(state.converted.data(), state.discarded.data(), PitchStage::delayFrames, pitch, compensation);
     }
 
     // playback.cycleのfromフレーム目からtoフレーム目の手前までを作る
@@ -323,7 +337,7 @@ namespace Teller::Internal
         applySpeed(playback, rates.speedAt(progress));
         pullConverted(playback, count, state.converted, state.scratch);
         float* out = playback.cycle.data() + static_cast<std::size_t>(done) * outputChannels;
-        playback.pitchStage.process(state.converted.data(), out, count, rates.pitchAt(progress));
+        playback.pitchStage.process(state.converted.data(), out, count, rates.pitchAt(progress), rates.compensationAt(progress));
 
         // 最後まで鳴らした後に入れた無音は数えていないので、出した分を引いて0より下にしない
         playback.pendingFrames = (std::max)(std::int64_t{ 0 }, playback.pendingFrames - count);
@@ -395,7 +409,7 @@ namespace Teller::Internal
     // その周期の分を作ってplayback.cycleに入れる
     // 速度と高さの倍率は、前の周期の終わりの値から、この周期の終わりの値へ少しずつ変える
     // advanceがfalseなら再生位置を進めない
-    void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, bool advance, Engine& state)
+    void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, double compensationEnd, bool advance, Engine& state)
     {
       const Rates rates
       {
@@ -403,9 +417,12 @@ namespace Teller::Internal
         .speedEnd = speedEnd,
         .pitchStart = playback.appliedPitch < 0.0 ? pitchEnd : playback.appliedPitch,
         .pitchEnd = pitchEnd,
+        .compensationStart = playback.appliedCompensation < 0.0 ? compensationEnd : playback.appliedCompensation,
+        .compensationEnd = compensationEnd,
       };
       playback.appliedSpeed = speedEnd;
       playback.appliedPitch = pitchEnd;
+      playback.appliedCompensation = compensationEnd;
       playback.cycle.resize(static_cast<std::size_t>(frames) * outputChannels);
 
       // 一時停止で絞り切った音は飛ぶ前に絞らず、飛んだ先の音はoutputLevelで戻す
@@ -446,7 +463,7 @@ namespace Teller::Internal
       if (!playback.primed)
       {
         const double progress = static_cast<double>(done) / frames;
-        prime(playback, rates.speedAt(progress), rates.pitchAt(progress), state);
+        prime(playback, rates.speedAt(progress), rates.pitchAt(progress), rates.compensationAt(progress), state);
       }
       renderRange(playback, done, frames, frames, rates, advance, state);
 
@@ -486,7 +503,7 @@ namespace Teller::Internal
     {
       // 絞っている間は再生位置を進めない
       const bool fadingOut = stopping || playback.paused;
-      renderCycle(playback, frames, speedRatioOf(playback.settings, channel.settings), pitchFactorOf(playback.settings, channel.settings), !fadingOut, state);
+      renderCycle(playback, frames, speedRatioOf(playback.settings, channel.settings), pitchOf(playback.settings, channel.settings), compensationOf(playback.settings, channel.settings), !fadingOut, state);
       playback.renderedLastCycle = true;
       if (playback.paused)
       {
@@ -738,7 +755,6 @@ namespace Teller::Internal
 
   PlaybackState::PlaybackState(std::shared_ptr<const SoundFile> file)
     : file(std::move(file))
-    , pitchStage(outputFrequency)
     , effects(outputFrequency)
   {
   }

@@ -49,8 +49,12 @@ target_sources(TellerLibrary
     impl/Audio/Channel.cpp
     impl/Audio/EffectStage.cpp
     impl/Audio/EffectStage.hpp
+    impl/Audio/PitchShifter.cpp
+    impl/Audio/PitchShifter.hpp
     impl/Audio/PitchStage.cpp
     impl/Audio/PitchStage.hpp
+    impl/Audio/RealFft.cpp
+    impl/Audio/RealFft.hpp
     impl/Audio/SpeedChange.cpp
     impl/Graphics/DrawBus.cpp
     impl/Graphics/DrawBus.hpp
@@ -84,8 +88,6 @@ target_sources(TellerLibrary
     impl/Window/WindowInternal.hpp
     third_party/freeverb/freeverb.cpp
     third_party/freeverb/freeverb.hpp
-    third_party/smbPitchShift/smbPitchShift.cpp
-    third_party/smbPitchShift/smbPitchShift.hpp
 )
 target_include_directories(TellerLibrary PRIVATE impl)
 
