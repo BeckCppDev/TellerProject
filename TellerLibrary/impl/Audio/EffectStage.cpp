@@ -413,7 +413,8 @@ namespace Teller::Internal
     reverb_.endingFrames = 0;
   }
 
-  // 反対側の音を小さくするだけで、左右を混ぜ直さない
+  // 寄せた側の音を左右の平均へ近づけ、反対側の音を小さくする
+  // -100では左右の平均を左だけから鳴らす
   void EffectStage::applyPan(float* samples, int frames, double pan)
   {
     const double startPan = appliedPan_;
@@ -427,11 +428,24 @@ namespace Teller::Internal
     {
       // 前の周期の終わりの位置から1フレームずつ変える
       const double position = startPan + (pan - startPan) * (frame + 1) / frames;
-      const double leftGain = position > 0.0 ? 1.0 - position / 100.0 : 1.0;
-      const double rightGain = position < 0.0 ? 1.0 + position / 100.0 : 1.0;
+
+      // 中央からどれだけ寄せたかで、0から1
+      const double amount = std::fabs(position) / 100.0;
+
       const std::size_t at = static_cast<std::size_t>(frame) * channels;
-      samples[at] = static_cast<float>(samples[at] * leftGain);
-      samples[at + 1] = static_cast<float>(samples[at + 1] * rightGain);
+      const double left = samples[at];
+      const double right = samples[at + 1];
+      const double average = (left + right) / 2.0;
+      if (position < 0.0)
+      {
+        samples[at] = static_cast<float>(left + (average - left) * amount);
+        samples[at + 1] = static_cast<float>(right * (1.0 - amount));
+      }
+      else
+      {
+        samples[at] = static_cast<float>(left * (1.0 - amount));
+        samples[at + 1] = static_cast<float>(right + (average - right) * amount);
+      }
     }
   }
 }
