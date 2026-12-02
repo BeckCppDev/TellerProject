@@ -32,6 +32,7 @@ namespace Teller::Internal
     void process(float* samples, int frames, const MixSettings& settings);
 
     // DelayかReverbの響きが、まだ聞こえる大きさで残っていればtrue
+    // Reverbは、鳴り終わりに響きを絞っている間もtrue
     // 入れる音がなくなっても、これがtrueの間はprocess()を呼び続ける
     [[nodiscard]] bool hasTail() const;
 
@@ -93,8 +94,15 @@ namespace Teller::Internal
       // modelに設定した部屋の広さ
       double designedSize = -1.0;
 
-      // 響きが聞こえない大きさまで消えたか
+      // 響きが消えたか
+      // trueのときは、modelのバッファーも空にしてある
       bool drained = true;
+
+      // 鳴り終わりに向けて響きを絞っている途中ならtrue
+      bool ending = false;
+
+      // 絞り始めてから進めたフレーム数
+      int endingFrames = 0;
 
       // 響きだけの音
       std::vector<float> wet;
@@ -115,7 +123,11 @@ namespace Teller::Internal
     [[nodiscard]] bool isDelayDrained() const;
 
     // mixが0なら外す
+    // 入れる音が無音で、響きが-60dBより小さくなったら、約10msかけて絞ってから鳴り終わりにする
     void applyReverb(float* samples, int frames, double size, double mix);
+
+    // 残っている響きを消し、鳴り終わった状態にする
+    void clearReverb();
 
     void applyPan(float* samples, int frames, double pan);
 

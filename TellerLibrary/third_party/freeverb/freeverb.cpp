@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 namespace freeverb
@@ -114,6 +115,9 @@ namespace freeverb
       allpassR_.back().setFeedback(allpassFeedback);
     }
 
+    // 右の方がstereoSpreadの分だけ長い
+    longestCombSeconds_ = scaled(std::ranges::max(combTuning) + stereoSpread, sampleRate) / sampleRate;
+
     // 元のsetwet()、setwidth()、setdamp()を既定値で呼んだときと同じ値にする
     const float wet = initialWet * scaleWet;
     wet1_ = wet * (initialWidth / 2.0f + 0.5f);
@@ -169,6 +173,13 @@ namespace freeverb
   void RevModel::setRoomSize(float value)
   {
     roomSize_ = (value * scaleRoom) + offsetRoom;
+    update();
+  }
+
+  // 1周ごとにroomSize_倍になるので、seconds÷longestCombSeconds_周で1000分の1になる値にする
+  void RevModel::setDecayTime(double seconds)
+  {
+    roomSize_ = static_cast<float>(std::pow(10.0, -3.0 * longestCombSeconds_ / seconds));
     update();
   }
 

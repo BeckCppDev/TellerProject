@@ -35,11 +35,19 @@ namespace Teller::Internal
       }
     }
 
-    // 16ビットの音で表せる最小の大きさ(約-90dB)で、響きがこれより小さくなったら鳴り終わりにする
+    // 16ビットの音で表せる最小の大きさ(約-90dB)で、Delayの繰り返しがこれより小さくなったら鳴り終わりにする
     constexpr double silenceLevel = 1.0 / 32768.0;
+
+    // Reverbの響きがこれより小さくなったら鳴り終わりにする(-60dB)
+    constexpr double reverbEndLevel = 0.001;
 
     // Reverbの音は8つのくし形フィルターの和なので、バッファーの値の8倍を音の大きさの見積もりにする
     constexpr double reverbPeakScale = 8.0;
+
+    // 部屋の広さ0と100での、響きが60dB小さくなるまでの秒数で、間の広さは比例で割り当てる
+    // 0はFreeverbの元の一番狭い部屋(戻す割合0.7)とほぼ同じ長さ
+    constexpr double minDecaySeconds = 0.72;
+    constexpr double maxDecaySeconds = 5.0;
 
     // Delayのバッファーの最初のフレーム数
     constexpr int initialDelayCapacity = 1024;
@@ -303,7 +311,7 @@ namespace Teller::Internal
       // 次に入れたときに前の響きが残らないよう消す
       if (reverb_.model != nullptr && !reverb_.drained)
       {
-        reverb_.model->mute();
+        clearReverb();
       }
       reverb_.drained = true;
       return;
@@ -313,10 +321,20 @@ namespace Teller::Internal
       reverb_.model = std::make_unique<freeverb::RevModel>(sampleRate_);
     }
 
+    // 入ってくる音がない周期だけ、鳴り終わりの判定をする
+    const bool silentInput = isSilent(samples, frames);
+
     // 入力も響きもなければ計算を省く
-    if (reverb_.drained && isSilent(samples, frames))
+    if (reverb_.drained && silentInput)
     {
       return;
+    }
+
+    // 絞っている途中に次の音が来たら、残りの響きを消してから新しく響かせる
+    // 残りは-60dBより小さく、新しい音にまぎれる
+    if (reverb_.ending && !silentInput)
+    {
+      clearReverb();
     }
 
     reverb_.wet.resize(static_cast<std::size_t>(frames) * channels);
@@ -327,12 +345,27 @@ namespace Teller::Internal
       const double blockSize = startSize + (size - startSize) * progress;
       if (blockSize != reverb_.designedSize)
       {
-        reverb_.model->setRoomSize(static_cast<float>(blockSize / 100.0));
+        reverb_.model->setDecayTime(minDecaySeconds + (maxDecaySeconds - minDecaySeconds) * blockSize / 100.0);
         reverb_.designedSize = blockSize;
       }
       const std::size_t at = static_cast<std::size_t>(done) * channels;
       reverb_.model->process(samples + at, reverb_.wet.data() + at, count);
       done += count;
+    }
+
+    if (reverb_.ending)
+    {
+      // 響きに掛ける倍率を1フレームごとにfadeFrames分の1ずつ下げ、0まで下げた後の響きは0にする
+      for (int frame = 0; frame < frames; ++frame)
+      {
+        reverb_.endingFrames = (std::min)(reverb_.endingFrames + 1, fadeFrames);
+        const double gain = 1.0 - static_cast<double>(reverb_.endingFrames) / fadeFrames;
+        for (int channel = 0; channel < channels; ++channel)
+        {
+          float& sample = reverb_.wet[static_cast<std::size_t>(frame) * channels + channel];
+          sample = static_cast<float>(sample * gain);
+        }
+      }
     }
 
     for (int frame = 0; frame < frames; ++frame)
@@ -347,7 +380,37 @@ namespace Teller::Internal
         samples[at] = static_cast<float>(wetRatio == 1.0 ? wet : dry * (1.0 - wetRatio) + wet * wetRatio);
       }
     }
-    reverb_.drained = reverb_.model->peak() * reverbPeakScale < silenceLevel;
+
+    if (reverb_.ending)
+    {
+      if (reverb_.endingFrames >= fadeFrames)
+      {
+        clearReverb();
+      }
+      return;
+    }
+
+    reverb_.drained = false;
+    if (silentInput && reverb_.model->peak() * reverbPeakScale < reverbEndLevel)
+    {
+      // 絞る設定なら次の周期から絞り、絞らない設定ならここで切る
+      if constexpr (fadeEnabled)
+      {
+        reverb_.ending = true;
+      }
+      else
+      {
+        clearReverb();
+      }
+    }
+  }
+
+  void EffectStage::clearReverb()
+  {
+    reverb_.model->mute();
+    reverb_.drained = true;
+    reverb_.ending = false;
+    reverb_.endingFrames = 0;
   }
 
   // 反対側の音を小さくするだけで、左右を混ぜ直さない

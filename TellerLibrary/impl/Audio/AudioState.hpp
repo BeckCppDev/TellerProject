@@ -17,7 +17,9 @@
 #include <vector>
 
 // trueならstop()、pause()、resume()、seek()で約10msかけて音を絞る・戻す
+// Reverbの響きが消えて鳴り終わるときも、約10msかけて絞る
 // falseならstop()、pause()、resume()はその場で切り替え、seek()は128フレームで絞る
+// Reverbの響きは、消えたと判定した所で切る
 // ライブラリのビルド時に決まるので、Modのコードで定義しても変わらない
 #ifndef USE_TELLER_AUDIO_FADE
   #define USE_TELLER_AUDIO_FADE true

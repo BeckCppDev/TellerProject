@@ -117,11 +117,17 @@ namespace freeverb
     // 0から1で、大きいほど長く響く
     void setRoomSize(float value);
 
+    // setRoomSize()の代わりに、一番長いくし形フィルターの響きが60dB小さくなるまでの秒数で長さを決める
+    void setDecayTime(double seconds);
+
     // 全てのバッファーと持ち越す値の、絶対値の最大
     [[nodiscard]] float peak() const;
 
   private:
     void update();
+
+    // 一番長いくし形フィルターを1周する秒数
+    double longestCombSeconds_ = 0.0;
 
     float gain_ = 0.0f;
     float roomSize_ = 0.0f;
