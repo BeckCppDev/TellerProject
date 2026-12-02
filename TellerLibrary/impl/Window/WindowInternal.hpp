@@ -65,6 +65,10 @@ namespace Teller::Internal
     // 最初に描くときに作る
     std::unordered_map<const ImageData*, SDL_Texture*> textures;
 
+    // setIcon()で読んだ画像
+    // 開き直したときにも付けるため、Windowが消えるまで持つ
+    SDL_Surface* icon = nullptr;
+
     // キーをInputへ渡すときの送り元
     // つないだ層を探すときにも使う
     const Window* owner = nullptr;

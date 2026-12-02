@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Units/Color.hpp>
 #include <Teller/Units/NoLimit.hpp>
@@ -77,6 +78,12 @@ namespace Teller
 
     [[nodiscard]] virtual std::string getTitle() const;
     virtual void setTitle(std::string_view title);
+
+    // タイトルバーとタスクバーのアイコン
+    // PNGだけを読み、パスの探し方はImageと同じ
+    // open()の前に呼んだときは開いたときに付ける
+    // 読めないときは警告を出して何もしない
+    virtual void setIcon(AssetPath path);
 
     // タイトルバーと枠を除いた、ゲーム画面が映る部分の大きさ
     // open()の前と全画面の間は設定値を、それ以外は実際の値を返す

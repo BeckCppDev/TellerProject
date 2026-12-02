@@ -1,4 +1,5 @@
 #include <Window/WindowInternal.hpp>
+#include <Asset/AssetFiles.hpp>
 #include <Audio/AudioBus.hpp>
 #include <Graphics/LayerState.hpp>
 #include <Input/InputBus.hpp>
@@ -8,8 +9,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <optional>
+#include <string>
 #include <variant>
 
 // Windows.hのマクロに書き換えられることを防ぐため、maxとminに括弧を付けること
@@ -1121,6 +1124,7 @@ namespace Teller
     {
       Internal::closeWindow(*state_);
     }
+    SDL_DestroySurface(state_->icon);
     // 層、入力、チャンネルは、消えたWindowのアドレスを持ち続けないよう切り離す
     Internal::disconnectLayers(this);
     Internal::disconnectInputs(this);
@@ -1171,6 +1175,11 @@ namespace Teller
     }
 
     SDL_SetPointerProperty(SDL_GetWindowProperties(state_->handle), Internal::statePropertyName, state_.get());
+
+    if (state_->icon != nullptr && !SDL_SetWindowIcon(state_->handle, state_->icon))
+    {
+      Internal::logError("SDL_SetWindowIcon");
+    }
 
     state_->renderer = SDL_CreateRenderer(state_->handle, nullptr);
     if (state_->renderer == nullptr)
@@ -1231,6 +1240,37 @@ namespace Teller
     if (state_->handle != nullptr)
     {
       SDL_SetWindowTitle(state_->handle, state_->settings.title.c_str());
+    }
+  }
+
+  void Window::setIcon(AssetPath path)
+  {
+    // 実行ファイルの隣になければ、パスを書いたcppのフォルダから探す
+    const std::filesystem::path sourceDirectory = Internal::toPath(path.location().file_name()).parent_path();
+    const std::string resolved = Internal::resolveAssetPath(Internal::toPath(path.path()), sourceDirectory);
+
+    // 読めなかったときは前のアイコンを残す
+    SDL_Surface* icon = SDL_LoadPNG(resolved.c_str());
+    if (icon == nullptr)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Window: setIcon() failed to load %s: %s", resolved.c_str(), SDL_GetError());
+      }
+#endif
+      return;
+    }
+
+    SDL_DestroySurface(state_->icon);
+    state_->icon = icon;
+
+    // 開いていなければopen()で付ける
+    if (state_->handle != nullptr && !SDL_SetWindowIcon(state_->handle, icon))
+    {
+      Internal::logError("SDL_SetWindowIcon");
     }
   }
 
