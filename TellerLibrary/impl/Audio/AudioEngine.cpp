@@ -43,9 +43,6 @@ namespace Teller::Internal
     // 周期の途中でも少しずつ変え、.smooth()で変えている音が段になって聞こえないようにする
     constexpr int controlFrames = 256;
 
-    // 位置を飛ばすときに、前の音を絞るフレーム数と、飛んだ先の音を戻すフレーム数
-    constexpr int seekFadeFrames = 128;
-
     // 出力機器のキューに保つ量を周期の数で表す
     // 少ないと途切れやすく、多いと遅延が増える
     constexpr double targetQueuedCycles = 2.0;
@@ -56,6 +53,13 @@ namespace Teller::Internal
     // クロックのずれを吸収する再生速度の調整の強さと上限
     constexpr double rateAdjustGain = 0.01;
     constexpr double maxRateAdjust = 0.005;
+
+    // stop()の後、絞り終えるまで鳴らす再生と、足す先のチャンネル
+    struct StoppingPlayback
+    {
+      std::unique_ptr<PlaybackState> playback;
+      std::weak_ptr<ChannelState> channel;
+    };
 
     struct Engine
     {
@@ -80,6 +84,9 @@ namespace Teller::Internal
 
       // キューの量の移動平均で、負ならまだ測っていない
       double averageQueuedBytes = -1.0;
+
+      // stop()した順に並ぶので、音を足す順番も毎回同じになる
+      std::vector<StoppingPlayback> stopping;
     };
 
     // グローバルのAudioとChannelのデストラクタから呼ばれるので、破棄順に左右されないよう解放しない
@@ -363,9 +370,32 @@ namespace Teller::Internal
       playback.decodedFrames = startFrame;
     }
 
+    // samplesのfromフレームからtoの手前まで、1フレームごとにlevelをtargetへ1近づけ、level÷lengthを掛ける
+    void applyRamp(std::vector<float>& samples, int from, int to, int& level, int target, int length)
+    {
+      for (int frame = from; frame < to; ++frame)
+      {
+        if (level < target)
+        {
+          ++level;
+        }
+        else if (level > target)
+        {
+          --level;
+        }
+        const double gain = static_cast<double>(level) / length;
+        for (int channel = 0; channel < outputChannels; ++channel)
+        {
+          float& sample = samples[static_cast<std::size_t>(frame) * outputChannels + channel];
+          sample = static_cast<float>(sample * gain);
+        }
+      }
+    }
+
     // その周期の分を作ってplayback.cycleに入れる
     // 速度と高さの倍率は、前の周期の終わりの値から、この周期の終わりの値へ少しずつ変える
-    void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, Engine& state)
+    // advanceがfalseなら再生位置を進めない
+    void renderCycle(PlaybackState& playback, int frames, double speedEnd, double pitchEnd, bool advance, Engine& state)
     {
       const Rates rates
       {
@@ -378,27 +408,39 @@ namespace Teller::Internal
       playback.appliedPitch = pitchEnd;
       playback.cycle.resize(static_cast<std::size_t>(frames) * outputChannels);
 
+      // 一時停止で絞り切った音は飛ぶ前に絞らず、飛んだ先の音はoutputLevelで戻す
+      const bool silentBefore = playback.outputLevel == 0;
+
       int done = 0;
-      bool fadeIn = false;
       if (playback.seekPending)
       {
-        // 前の周期から続けて鳴らしている音は、短く絞ってから飛ぶ
-        if (playback.renderedLastCycle && playback.primed)
+        // 前の周期から続けて鳴らしている音は、周期をまたいでも絞り切ってから飛ぶ
+        const bool fadeOut = playback.renderedLastCycle && playback.primed && !silentBefore;
+        if (fadeOut)
         {
-          done = (std::min)(seekFadeFrames, frames);
+          done = (std::min)(playback.seekLevel, frames);
           renderRange(playback, 0, done, frames, rates, false, state);
-          for (int frame = 0; frame < done; ++frame)
-          {
-            const double gain = static_cast<double>(done - frame - 1) / done;
-            for (int channel = 0; channel < outputChannels; ++channel)
-            {
-              float& sample = playback.cycle[static_cast<std::size_t>(frame) * outputChannels + channel];
-              sample = static_cast<float>(sample * gain);
-            }
-          }
-          fadeIn = true;
+          applyRamp(playback.cycle, 0, done, playback.seekLevel, 0, seekFadeFrames);
         }
-        applySeek(playback);
+
+        if (!fadeOut || playback.seekLevel == 0)
+        {
+          applySeek(playback);
+          if constexpr (fadeEnabled)
+          {
+            // 鳴らし始めの周期に飛んだときも戻す
+            playback.seekLevel = silentBefore ? seekFadeFrames : 0;
+          }
+          else
+          {
+            playback.seekLevel = fadeOut ? 0 : seekFadeFrames;
+          }
+        }
+        else
+        {
+          // この周期は全て飛ぶ前の音で埋めた
+          return;
+        }
       }
 
       if (!playback.primed)
@@ -406,20 +448,12 @@ namespace Teller::Internal
         const double progress = static_cast<double>(done) / frames;
         prime(playback, rates.speedAt(progress), rates.pitchAt(progress), state);
       }
-      renderRange(playback, done, frames, frames, rates, true, state);
+      renderRange(playback, done, frames, frames, rates, advance, state);
 
-      if (fadeIn)
+      // 飛んだ先の音を戻す
+      if (playback.seekLevel < seekFadeFrames)
       {
-        const int length = (std::min)(seekFadeFrames, frames - done);
-        for (int frame = 0; frame < length; ++frame)
-        {
-          const double gain = static_cast<double>(frame + 1) / length;
-          for (int channel = 0; channel < outputChannels; ++channel)
-          {
-            float& sample = playback.cycle[static_cast<std::size_t>(done + frame) * outputChannels + channel];
-            sample = static_cast<float>(sample * gain);
-          }
-        }
+        applyRamp(playback.cycle, done, frames, playback.seekLevel, seekFadeFrames, seekFadeFrames);
       }
     }
 
@@ -444,6 +478,53 @@ namespace Teller::Internal
           to[at] += static_cast<float>(from[at] * gain);
         }
       }
+    }
+
+    // 再生1つのその周期の分を作り、エフェクトと音量を掛けてチャンネルの音に足す
+    // stoppingはstop()の後に絞っている再生ならtrue
+    void mixPlayback(PlaybackState& playback, ChannelState& channel, int frames, bool stopping, Engine& state)
+    {
+      // 絞っている間は再生位置を進めない
+      const bool fadingOut = stopping || playback.paused;
+      renderCycle(playback, frames, speedRatioOf(playback.settings, channel.settings), pitchFactorOf(playback.settings, channel.settings), !fadingOut, state);
+      playback.renderedLastCycle = true;
+      if (playback.paused)
+      {
+        playback.renderedWhilePaused = true;
+      }
+      playback.effects.process(playback.cycle.data(), frames, playback.settings);
+
+      if constexpr (fadeEnabled)
+      {
+        // 倍率が1のままなら掛けない
+        const int target = fadingOut ? 0 : fadeFrames;
+        if (playback.outputLevel != fadeFrames || target != fadeFrames)
+        {
+          applyRamp(playback.cycle, 0, frames, playback.outputLevel, target, fadeFrames);
+        }
+      }
+      addWithGain(channel.mixed, playback.cycle, playback.appliedGain, gainOf(playback.settings), frames);
+    }
+
+    // stop()の後の再生を鳴らし、絞り終えたものを消す
+    void mixStopping(int frames, Engine& state)
+    {
+      for (StoppingPlayback& stopping : state.stopping)
+      {
+        const std::shared_ptr<ChannelState> channel = stopping.channel.lock();
+        if (channel != nullptr)
+        {
+          mixPlayback(*stopping.playback, *channel, frames, true, state);
+        }
+        if (channel == nullptr || stopping.playback->outputLevel == 0)
+        {
+          stopping.playback.reset();
+        }
+      }
+      std::erase_if(state.stopping, [](const StoppingPlayback& stopping)
+      {
+        return stopping.playback == nullptr;
+      });
     }
 
     int nextCycleFrames(Engine& state)
@@ -685,12 +766,22 @@ namespace Teller::Internal
 
   AudioState::~AudioState()
   {
-    playbacks.clear();
     std::erase(audios(), this);
     if (audios().empty())
     {
+      // 絞っている途中の音も消してから出力機器を閉じる
+      playbacks.clear();
+      engine().stopping.clear();
       closeOutputDevice();
+      return;
     }
+
+    // stop()と同じく絞って止める
+    for (auto& [id, playback] : playbacks)
+    {
+      stopPlayback(std::move(playback), channelState);
+    }
+    playbacks.clear();
   }
 
   bool loadSoundFile(SoundFile& file)
@@ -798,6 +889,32 @@ namespace Teller::Internal
     playback.seekPending = true;
   }
 
+  void stopPlayback(std::unique_ptr<PlaybackState> playback, const std::weak_ptr<ChannelState>& channel)
+  {
+    // 1周期も作っていない再生と、一時停止で絞り切った再生は、もう聞こえていない
+    const bool audible = playback->renderedLastCycle && playback->outputLevel > 0;
+    if (fadeEnabled && audible && !channel.expired())
+    {
+      engine().stopping.push_back({ std::move(playback), channel });
+    }
+  }
+
+  void resumePlayback(PlaybackState& playback)
+  {
+    if (!playback.paused)
+    {
+      return;
+    }
+    playback.paused = false;
+
+    // 絞るために読み進めた分を戻すため、止めた位置へ飛ぶ
+    if (playback.renderedWhilePaused)
+    {
+      playback.seekPending = true;
+      playback.renderedWhilePaused = false;
+    }
+  }
+
   void openOutputDevice()
   {
     Engine& state = engine();
@@ -861,23 +978,25 @@ namespace Teller::Internal
       // 番号の小さい順に足すので、足す順番も毎回同じになる
       for (const auto& [id, playback] : audio->playbacks)
       {
-        if (playback->paused)
+        // 一時停止した音は絞り終えてから作るのをやめる
+        if (playback->paused && (!fadeEnabled || playback->outputLevel == 0))
         {
           playback->renderedLastCycle = false;
           continue;
         }
-        renderCycle(*playback, frames, speedRatioOf(playback->settings, channel->settings), pitchFactorOf(playback->settings, channel->settings), state);
-        playback->renderedLastCycle = true;
-        playback->effects.process(playback->cycle.data(), frames, playback->settings);
-        addWithGain(channel->mixed, playback->cycle, playback->appliedGain, gainOf(playback->settings), frames);
+        mixPlayback(*playback, *channel, frames, false, state);
       }
 
       // 最後まで鳴り終わり、DelayとReverbの響きも消えた再生を消し、番号を空き番にする
+      // 飛ぶ前の音を絞っている再生は、飛んだ先の音がまだあるので消さない
       std::erase_if(audio->playbacks, [](const auto& entry)
       {
-        return !entry.second->paused && isDrained(*entry.second) && !entry.second->effects.hasTail();
+        const PlaybackState& playback = *entry.second;
+        return !playback.paused && !playback.seekPending && isDrained(playback) && !playback.effects.hasTail();
       });
     }
+
+    mixStopping(frames, state);
 
     // 何も鳴っていないチャンネルにもかけ、前の周期までの音の続きを出す
     for (ChannelState* channel : channels())
@@ -902,6 +1021,10 @@ namespace Teller::Internal
       const std::shared_ptr<ChannelState> channel = audio->channelState.lock();
       if (channel != nullptr && channel->window == window)
       {
+        for (auto& [id, playback] : audio->playbacks)
+        {
+          stopPlayback(std::move(playback), channel);
+        }
         audio->playbacks.clear();
       }
     }

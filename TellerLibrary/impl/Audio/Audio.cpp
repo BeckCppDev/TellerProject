@@ -174,7 +174,12 @@ namespace Teller
     }
     else
     {
-      // 鳴っている音は、代入される側のものも止める
+      // 代入される側の鳴っている音も絞って止める
+      // 派生クラスのstop()を呼ばないよう、仮想関数を通さない
+      for (auto& [id, playback] : state_->playbacks)
+      {
+        Internal::stopPlayback(std::move(playback), state_->channelState);
+      }
       state_->playbacks.clear();
     }
     Internal::copyBase(*other.state_, *state_);
@@ -246,6 +251,10 @@ namespace Teller
 
   void Audio::stop()
   {
+    for (auto& [id, playback] : state_->playbacks)
+    {
+      Internal::stopPlayback(std::move(playback), state_->channelState);
+    }
     state_->playbacks.clear();
   }
 
@@ -261,7 +270,7 @@ namespace Teller
   {
     for (const auto& [id, playback] : state_->playbacks)
     {
-      playback->paused = false;
+      Internal::resumePlayback(*playback);
     }
   }
 
@@ -525,6 +534,7 @@ namespace Teller
       Internal::warnInvalidId(Internal::stopWarned.invalidId, "stop", id_, "nothing is changed");
       return;
     }
+    Internal::stopPlayback(std::move(found->second), state_->channelState);
     state_->playbacks.erase(found);
   }
 
@@ -540,7 +550,7 @@ namespace Teller
   {
     if (Internal::PlaybackState* playback = Internal::findOrWarn(*state_, id_, Internal::resumeWarned, "resume", "nothing is changed"))
     {
-      playback->paused = false;
+      Internal::resumePlayback(*playback);
     }
   }
 

@@ -16,10 +16,25 @@
 #include <memory>
 #include <vector>
 
+// trueならstop()、pause()、resume()、seek()で約10msかけて音を絞る・戻す
+// falseならstop()、pause()、resume()はその場で切り替え、seek()は128フレームで絞る
+// ライブラリのビルド時に決まるので、Modのコードで定義しても変わらない
+#ifndef USE_TELLER_AUDIO_FADE
+  #define USE_TELLER_AUDIO_FADE true
+#endif
+
 // ChannelとAudioの中身
 // 音を作る処理はAudioEngine.cppにある
 namespace Teller::Internal
 {
+  inline constexpr bool fadeEnabled = USE_TELLER_AUDIO_FADE;
+
+  // stop()、pause()、resume()で音を絞る・戻すフレーム数(48000Hzで10ms)
+  inline constexpr int fadeFrames = 480;
+
+  // seek()で、飛ぶ前の音を絞るフレーム数と、飛んだ先の音を戻すフレーム数
+  inline constexpr int seekFadeFrames = fadeEnabled ? fadeFrames : 128;
+
   // 音声ファイル1つ
   // コピーしたAudioと、そのAudioで鳴らしている再生が共有する
   struct SoundFile
@@ -221,6 +236,18 @@ namespace Teller::Internal
     // 一時停止していたときは、位置を飛ばす前の音を絞らなくてよい
     bool renderedLastCycle = false;
 
+    // seek()でエフェクトの前に掛ける倍率の分子で、分母はseekFadeFrames
+    // 整数で数えるので、周期の分け方によらず同じ長さで絞る
+    int seekLevel = seekFadeFrames;
+
+    // pause()、resume()、stop()でエフェクトの後に掛ける倍率の分子で、分母はfadeFrames
+    // DelayとReverbの響きも一緒に絞る
+    int outputLevel = fadeFrames;
+
+    // pause()の後に絞るために読み進めたらtrue
+    // resume()のときに止めた位置から読み直す
+    bool renderedWhilePaused = false;
+
     MixSettings settings;
 
     // ChannelState::appliedGainと同じ
@@ -268,6 +295,13 @@ namespace Teller::Internal
   // 末尾を越えたら、ループしない音は最後まで鳴ったときと同じ扱いになり、ループする音は先頭の側へ回り込む
   // 実際に飛ぶのは次に音を作るときで、positionはすぐに変わる
   void seekPlayback(PlaybackState& playback, double seconds);
+
+  // 止めた再生を、絞り終えるまで鳴らしてから消す
+  // 絞らない設定のとき、もう聞こえていないとき、チャンネルが消えた後はその場で消す
+  void stopPlayback(std::unique_ptr<PlaybackState> playback, const std::weak_ptr<ChannelState>& channel);
+
+  // pause()した再生を、止めた位置の続きから鳴らす
+  void resumePlayback(PlaybackState& playback);
 
   // 出力機器をまだ開いていなければ開く
   // 開けなくても音は作り続けるので、play()は失敗にしない

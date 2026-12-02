@@ -24,6 +24,7 @@ namespace Teller
   class PlayingAudio
   {
   public:
+    // 絞り方はAudioのstop()、pause()、resume()と同じ
     void stop();
 
     // 止めた位置を覚え、resume()でそこから鳴らす
@@ -163,9 +164,11 @@ namespace Teller
     virtual int play();
 
     // 鳴っている全てにかかり、何も鳴っていなくても警告を出さない
+    // プツッと鳴らないよう約10msかけて絞って止め、isPlaying()は呼んだ時点でfalseになる
     virtual void stop();
 
     // 止めた位置を覚え、resume()でそこから鳴らす
+    // どちらもプツッと鳴らないよう、約10msかけて絞る・戻す
     virtual void pause();
     virtual void resume();
 
@@ -175,7 +178,7 @@ namespace Teller
     // 先頭より前へ戻したときは、ループしない音は0から鳴らし、ループする音は末尾の側へ回り込む
     // 末尾を越えたときは、ループしない音は最後まで鳴ったときと同じ扱いになり、ループする音は越えた分だけ先頭から回り込む
     // pause()している音も動かせる
-    // 前の音を短く絞ってから飛ぶので、プツッと鳴らない
+    // 前の音を約10msかけて絞ってから飛び、飛んだ先の音を約10msかけて戻すので、プツッと鳴らない
     // NaNと無限大は警告を出して何もしない
     virtual void seek(Seconds time);
 
