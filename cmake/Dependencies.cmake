@@ -59,3 +59,34 @@ block()
   )
   FetchContent_MakeAvailable(SDL3_mixer)
 endblock()
+
+# Dear ImGuiはLogのウインドウにだけ使う
+# 組み込んだ実行ファイルにはMIT Licenseの表示が要る
+# 更新時はURLとURL_HASHの両方を書き換える
+FetchContent_Declare(imgui
+  URL https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1.zip
+  URL_HASH SHA256=46995be2b3185c6132491673635945b0b18b22a4d28f31ef0e6f331ac165a267
+  SYSTEM
+)
+FetchContent_MakeAvailable(imgui)
+
+# imgui_impl_sdl3はSDL3のヒントを全体に書き換えるので使わず、入力はTellerが渡す
+add_library(teller_imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp
+)
+target_include_directories(teller_imgui SYSTEM
+  PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+)
+target_compile_definitions(teller_imgui
+  PUBLIC
+    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+    # クリップボードとIMEにWindowsの関数を使わせない
+    IMGUI_DISABLE_WIN32_FUNCTIONS
+)
+target_link_libraries(teller_imgui PRIVATE SDL3::SDL3)

@@ -16,6 +16,7 @@ target_sources(TellerLibrary
       src/Teller/Input/ButtonState.hpp
       src/Teller/Input/Input.hpp
       src/Teller/Input/Keyboard.hpp
+      src/Teller/Log/Log.hpp
       src/Teller/Loop/LoopCtrl.hpp
       src/Teller/Random/Randomizer.hpp
       src/Teller/Smooth/Change.hpp
@@ -66,6 +67,11 @@ target_sources(TellerLibrary
     impl/Input/InputBus.hpp
     impl/Input/InputState.hpp
     impl/Input/Keyboard.cpp
+    impl/Log/Log.cpp
+    impl/Log/LogBus.hpp
+    impl/Log/LogState.hpp
+    impl/Log/LogWindow.cpp
+    impl/Log/LogWindow.hpp
     impl/Loop/ClockInternal.hpp
     impl/Loop/LoopCtrl.cpp
     impl/Random/Randomizer.cpp
@@ -100,5 +106,7 @@ target_link_libraries(TellerLibrary
   PRIVATE
     SDL3::SDL3
     SDL3_mixer::SDL3_mixer
+    # Logが動かないビルドでは参照されず、実行ファイルに入らない
+    teller_imgui
     teller_project_options
 )

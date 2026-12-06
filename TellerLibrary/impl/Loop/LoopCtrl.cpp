@@ -3,6 +3,7 @@
 #include <Audio/AudioBus.hpp>
 #include <Graphics/DrawBus.hpp>
 #include <Input/InputBus.hpp>
+#include <Log/LogBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Smooth/Transition.hpp>
 #include <Text/TextState.hpp>
@@ -259,6 +260,9 @@ namespace Teller
     ++Internal::clockState.frames;
     Internal::processEvents();
     Internal::commitInputs();
+
+    // 通知を受け取った後に描く
+    Internal::renderLogs();
   }
 
   LoopCycle LoopCtrl::getCycle() const

@@ -3,6 +3,7 @@
 #include <Audio/AudioBus.hpp>
 #include <Graphics/LayerState.hpp>
 #include <Input/InputBus.hpp>
+#include <Log/LogBus.hpp>
 #include <Loop/ClockInternal.hpp>
 #include <Units/ColorAccess.hpp>
 
@@ -993,6 +994,11 @@ namespace Teller::Internal
     SDL_Event event;
     while (SDL_PollEvent(&event))
     {
+      // Logのウインドウ宛てはLogが処理する
+      if (deliverLogEvent(event))
+      {
+        continue;
+      }
       switch (event.type)
       {
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -1125,10 +1131,11 @@ namespace Teller
       Internal::closeWindow(*state_);
     }
     SDL_DestroySurface(state_->icon);
-    // 層、入力、チャンネルは、消えたWindowのアドレスを持ち続けないよう切り離す
+    // 層、入力、チャンネル、ログは、消えたWindowのアドレスを持ち続けないよう切り離す
     Internal::disconnectLayers(this);
     Internal::disconnectInputs(this);
     Internal::disconnectChannels(this);
+    Internal::disconnectLogs(this);
     if (state_->videoInitialized)
     {
       SDL_QuitSubSystem(SDL_INIT_VIDEO);
