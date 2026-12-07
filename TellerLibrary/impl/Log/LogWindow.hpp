@@ -15,6 +15,13 @@ namespace Teller::Internal
   // linesは残す
   void closeLogWindow(LogState& state);
 
+  // fontBytes、fontHeightRatio、textSizeを反映する
+  // 開いていないときは何もしない
+  void applyLogFont(LogState& state);
+
+  // つなぎ先に渡したキーを全て離す
+  void releaseForwardedKeys(LogState& state);
+
   void handleLogWindowEvent(LogState& state, const SDL_Event& event);
 
   // 呼ぶ側でlogMutex()を取る

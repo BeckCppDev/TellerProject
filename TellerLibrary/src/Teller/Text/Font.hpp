@@ -28,11 +28,12 @@ namespace Teller
   {
   public:
     // sizeは既定の大きさで、1emのピクセル数
+    // 省くと16
     // 0以下、NaN、無限大、1000より大きい値は、警告を出して16にする
     // ファイルは、このフォントを使う文の最初のdraw()で読む
     // 相対パスは実行ファイルの隣、パスを書いたcppのフォルダの順に探す
     // layerの参照を保存するだけなので、別のcppのグローバル変数の層でもよい
-    Font(Layer& layer, AssetPath path, Pixels size);
+    Font(Layer& layer, AssetPath path, Pixels size = 16);
     virtual ~Font();
 
     // 文が参照するので、コピーと移動を禁止する

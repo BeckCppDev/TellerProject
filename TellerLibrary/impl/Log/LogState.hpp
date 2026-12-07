@@ -7,6 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <vector>
 
 // trueにしてライブラリをビルドすると、リリースビルドでもLogが動く
 // ライブラリのコンパイルで定義する必要があり、利用者のcppでの#defineは効かない
@@ -32,6 +33,12 @@ namespace Teller::Internal
 
   constexpr int defaultMaxLines = 10000;
 
+  // Dear ImGuiの既定のドット絵のフォントがにじまない大きさ
+  constexpr double builtInTextSize = 13.0;
+
+  // 13では漢字がつぶれやすい
+  constexpr double loadedTextSize = 16.0;
+
   // 大きさは次に開くときだけに使う
   struct LogSettings
   {
@@ -50,6 +57,23 @@ namespace Teller::Internal
     LogSettings settings;
 
     bool showWarnings = true;
+
+    bool forward = false;
+
+    // windowのKeyboardに渡し、まだ離していないキー
+    std::vector<SDL_Scancode> forwardedKeys;
+
+    // 空なら既定のフォントを使う
+    // 開いている間はDear ImGuiが参照し続ける
+    std::vector<unsigned char> fontBytes;
+
+    // textSizeに対する行の高さの比
+    double fontHeightRatio = 1.0;
+
+    double textSize = builtInTextSize;
+
+    // trueならsetFont()でtextSizeを変えない
+    bool textSizeChosen = false;
 
     // logMutex()を取って触る
     int maxLines = defaultMaxLines;

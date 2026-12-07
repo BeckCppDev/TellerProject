@@ -14,7 +14,8 @@ namespace Teller
 namespace Teller::Internal
 {
   // キーリピートは渡さない
-  void receiveKey(const Window* window, SDL_Scancode scancode, bool down);
+  // forwardedは、Logのウインドウに入ったキーを渡すときだけtrueにする
+  void receiveKey(const Window* window, SDL_Scancode scancode, bool down, bool forwarded = false);
 
   // フォーカスを失ったときと閉じたときに呼ぶ
   void releaseWindowKeys(const Window* window);

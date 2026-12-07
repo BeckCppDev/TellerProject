@@ -1,18 +1,26 @@
 #include <Teller/Log/Log.hpp>
 
+#include <Asset/AssetFiles.hpp>
 #include <Log/LogBus.hpp>
 #include <Log/LogState.hpp>
 #include <Log/LogWindow.hpp>
 #include <Loop/ClockInternal.hpp>
+#include <Text/FontFile.hpp>
+#include <Text/TextMarkup.hpp>
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Windows.hのマクロに書き換えられることを防ぐため、maxとminに括弧を付けること
@@ -86,6 +94,58 @@ namespace Teller::Internal
     }
 
 #if TELLER_LOG_ENABLED
+    struct LoadedFont
+    {
+      std::vector<unsigned char> bytes;
+
+      // 1emに対する行の高さの比
+      double heightRatio = 1.0;
+    };
+
+    // 読めなかったときは警告を出して空を返す
+    // 警告は理由ごとに1回出す
+    std::optional<LoadedFont> loadFont(const std::string& path)
+    {
+      std::size_t size = 0;
+      void* loaded = SDL_LoadFile(path.c_str(), &size);
+      if (loaded == nullptr)
+      {
+#ifndef NDEBUG
+        static bool warned = false;
+        if (!warned)
+        {
+          warned = true;
+          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: setFont() failed to load %s: %s", path.c_str(), SDL_GetError());
+        }
+#endif
+        return std::nullopt;
+      }
+      const auto* begin = static_cast<const unsigned char*>(loaded);
+      LoadedFont font;
+      font.bytes.assign(begin, begin + size);
+      SDL_free(loaded);
+
+      // Dear ImGuiはフォントでないファイルを渡すとassertで止まるので、先に確かめる
+      // lineMetrics()は整数に丸めるので、大きいサイズで測って割る
+      constexpr double measuredSize = 100'000.0;
+      const std::unique_ptr<FontFile> file = FontFile::open(font.bytes);
+      const int height = file != nullptr ? file->lineMetrics(measuredSize).height : 0;
+      if (height <= 0)
+      {
+#ifndef NDEBUG
+        static bool warned = false;
+        if (!warned)
+        {
+          warned = true;
+          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: setFont() failed because %s is not a TrueType or OpenType font", path.c_str());
+        }
+#endif
+        return std::nullopt;
+      }
+      font.heightRatio = height / measuredSize;
+      return font;
+    }
+
     void trimLines(LogState& state)
     {
       while (state.lines.size() > static_cast<std::size_t>(state.maxLines))
@@ -460,6 +520,91 @@ namespace Teller
   {
     const std::lock_guard lock(Internal::logMutex());
     state_->showWarnings = show;
+  }
+
+  bool Log::isForward() const
+  {
+    return state_->forward;
+  }
+
+  void Log::setForward(bool forward)
+  {
+    state_->forward = forward;
+#if TELLER_LOG_ENABLED
+    // 以後の離した通知は渡さない
+    if (!forward)
+    {
+      Internal::releaseForwardedKeys(*state_);
+    }
+#endif
+  }
+
+  void Log::setFont([[maybe_unused]] AssetPath path)
+  {
+#if TELLER_LOG_ENABLED
+    // 実行ファイルの隣になければ、パスを書いたcppのフォルダから探す
+    const std::filesystem::path sourceDirectory = Internal::toPath(path.location().file_name()).parent_path();
+    std::optional<Internal::LoadedFont> font = Internal::loadFont(Internal::resolveAssetPath(Internal::toPath(path.path()), sourceDirectory));
+    if (!font)
+    {
+      return;
+    }
+
+    // 前のフォントはapplyLogFont()までDear ImGuiが参照するので、fontに移して後で解放する
+    std::swap(state_->fontBytes, font->bytes);
+    state_->fontHeightRatio = font->heightRatio;
+    if (!state_->textSizeChosen)
+    {
+      state_->textSize = Internal::loadedTextSize;
+    }
+    Internal::applyLogFont(*state_);
+#endif
+  }
+
+  double Log::getTextSize() const
+  {
+    return state_->textSize;
+  }
+
+  void Log::setTextSize(Pixels size)
+  {
+    const double px = size.value();
+    if (!std::isfinite(px))
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: setTextSize() needs a finite number, but %g was given, so nothing is changed", px);
+      }
+#endif
+      return;
+    }
+    // 受け付ける範囲はTeller::FontのsetSize()と同じ
+    if (px <= 0.0 || px > Internal::maxFontSize)
+    {
+#ifndef NDEBUG
+      static bool warned = false;
+      if (!warned)
+      {
+        warned = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: setTextSize() needs a value greater than 0 and up to 1000, but %g was given, so nothing is changed", px);
+      }
+#endif
+      return;
+    }
+
+    state_->textSizeChosen = true;
+    // 同じ値ならフォントを作り直さない
+    if (px == state_->textSize)
+    {
+      return;
+    }
+    state_->textSize = px;
+#if TELLER_LOG_ENABLED
+    Internal::applyLogFont(*state_);
+#endif
   }
 
   void Log::write([[maybe_unused]] std::string_view text)

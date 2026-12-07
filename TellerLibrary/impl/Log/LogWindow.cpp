@@ -3,19 +3,29 @@
 // Logが動かないビルドではDear ImGuiを参照しない
 #if TELLER_LOG_ENABLED
 
+#include <Input/InputBus.hpp>
 #include <Window/WindowInternal.hpp>
 
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
 
+#include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <string>
+#include <vector>
 
 namespace Teller::Internal
 {
   namespace
   {
     constexpr int logGap = 16;
+
+    // Dear ImGuiの行の高さの上限(IMGUI_FONT_SIZE_MAX)
+    constexpr double maxLineHeight = 512.0;
+
+    // 文字の絵をためる画像が足りなくなるとDear ImGuiがassertで止まるので、これより大きい文字は拡大して描く
+    constexpr double maxGlyphHeight = 256.0;
 
     // 配布後の原因調査のためReleaseでも出す
     void logError(const char* what)
@@ -90,6 +100,21 @@ namespace Teller::Internal
     {
       ImGui::SetCurrentContext(state.imgui);
     }
+
+    void forwardKey(LogState& state, const SDL_KeyboardEvent& key)
+    {
+      if (!state.forward || state.window == nullptr || key.repeat)
+      {
+        return;
+      }
+
+      std::erase(state.forwardedKeys, key.scancode);
+      if (key.down)
+      {
+        state.forwardedKeys.push_back(key.scancode);
+      }
+      receiveKey(state.window, key.scancode, key.down, true);
+    }
   }
 
   bool openLogWindow(LogState& state)
@@ -152,6 +177,7 @@ namespace Teller::Internal
       closeLogWindow(state);
       return false;
     }
+    applyLogFont(state);
 
     state.lastRenderNs = SDL_GetTicksNS();
     showWithoutFocus(state.handle);
@@ -160,6 +186,9 @@ namespace Teller::Internal
 
   void closeLogWindow(LogState& state)
   {
+    // 閉じた後は離した通知が届かない
+    releaseForwardedKeys(state);
+
     if (state.imgui != nullptr)
     {
       ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -182,6 +211,66 @@ namespace Teller::Internal
       SDL_DestroyWindow(state.handle);
       state.handle = nullptr;
     }
+  }
+
+  void applyLogFont(LogState& state)
+  {
+    if (state.imgui == nullptr)
+    {
+      return;
+    }
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    useContext(state);
+    ImFontAtlas& fonts = *ImGui::GetIO().Fonts;
+    ImFont* oldFont = fonts.Fonts.empty() ? nullptr : fonts.Fonts[0];
+
+    // Dear ImGuiの大きさは行の高さで、整数に丸められる
+    // 切り上げた分はExtraSizeScaleで戻す
+    const double exactHeight = state.textSize * state.fontHeightRatio;
+    const double lineHeight = std::min(std::ceil(exactHeight), maxLineHeight);
+    ImFontConfig config;
+    config.SizePixels = static_cast<float>(lineHeight);
+    config.ExtraSizeScale = static_cast<float>(exactHeight / lineHeight);
+    config.RasterizerDensity = static_cast<float>(std::min(1.0, maxGlyphHeight / exactHeight));
+
+    if (!state.fontBytes.empty())
+    {
+      config.FontDataOwnedByAtlas = false;
+      fonts.AddFontFromMemoryTTF(state.fontBytes.data(), static_cast<int>(state.fontBytes.size()), config.SizePixels, &config);
+    }
+    else
+    {
+      // ドット絵のフォントは13以外ではにじむ
+      config.PixelSnapH = true;
+      if (state.textSize == builtInTextSize)
+      {
+        fonts.AddFontDefaultBitmap(&config);
+      }
+      else
+      {
+        fonts.AddFontDefaultVector(&config);
+      }
+    }
+
+    // 先頭のフォントが使われるので、足した後に古いフォントを消す
+    if (oldFont != nullptr)
+    {
+      fonts.RemoveFont(oldFont);
+    }
+    ImGui::GetStyle().FontSizeBase = config.SizePixels;
+    ImGui::SetCurrentContext(previous);
+  }
+
+  void releaseForwardedKeys(LogState& state)
+  {
+    if (state.window != nullptr)
+    {
+      for (const SDL_Scancode scancode : state.forwardedKeys)
+      {
+        receiveKey(state.window, scancode, false, true);
+      }
+    }
+    state.forwardedKeys.clear();
   }
 
   void handleLogWindowEvent(LogState& state, const SDL_Event& event)
@@ -247,6 +336,17 @@ namespace Teller::Internal
       case SDL_EVENT_WINDOW_FOCUS_LOST:
       {
         io.AddFocusEvent(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        {
+          // 離した通知は移った先のウインドウに届く
+          releaseForwardedKeys(state);
+        }
+        break;
+      }
+      case SDL_EVENT_KEY_DOWN:
+      case SDL_EVENT_KEY_UP:
+      {
+        forwardKey(state, event.key);
         break;
       }
       default:

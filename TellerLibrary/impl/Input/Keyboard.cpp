@@ -207,7 +207,7 @@ namespace Teller::Internal
     }
   }
 
-  void receiveKey(const Window* window, SDL_Scancode scancode, bool down)
+  void receiveKey(const Window* window, SDL_Scancode scancode, bool down, bool forwarded)
   {
     if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT)
     {
@@ -221,7 +221,7 @@ namespace Teller::Internal
       }
       if (down)
       {
-        keyboard.state->pressByDevice(scancode);
+        keyboard.state->pressByDevice(scancode, forwarded);
       }
       else
       {
@@ -269,6 +269,11 @@ namespace Teller
   bool Keyboard::isCapsLockOn() const
   {
     return Internal::capsLockOn;
+  }
+
+  bool Keyboard::isForwarded() const
+  {
+    return inputState().forwarded;
   }
 
 #define TELLER_KEYBOARD_GETTER(name, button) \

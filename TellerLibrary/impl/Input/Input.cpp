@@ -62,15 +62,20 @@ namespace Teller::Internal
     std::erase(inputs(), this);
   }
 
-  void InputState::pressByDevice(int button)
+  void InputState::pressByDevice(int button, bool fromLog)
   {
     ButtonRecord& record = records[static_cast<std::size_t>(button)];
+    if (!record.heldByDevice)
+    {
+      record.forwarded = fromLog;
+    }
     hold(record, record.heldByDevice);
   }
 
   void InputState::releaseByDevice(int button)
   {
     ButtonRecord& record = records[static_cast<std::size_t>(button)];
+    forwardedReleased = forwardedReleased || (record.heldByDevice && record.forwarded);
     unhold(record, record.heldByDevice);
   }
 
@@ -78,6 +83,7 @@ namespace Teller::Internal
   {
     for (ButtonRecord& record : records)
     {
+      forwardedReleased = forwardedReleased || (record.heldByDevice && record.forwarded);
       unhold(record, record.heldByDevice);
     }
   }
@@ -113,10 +119,13 @@ namespace Teller::Internal
 
   void InputState::commit()
   {
+    forwarded = forwardedReleased;
+    forwardedReleased = false;
     for (std::size_t index = 0; index < records.size(); ++index)
     {
       ButtonRecord& record = records[index];
       ButtonState& state = states[index];
+      forwarded = forwarded || (record.heldByDevice && record.forwarded);
       if (!record.calledByProgram)
       {
         unhold(record, record.heldByProgram);

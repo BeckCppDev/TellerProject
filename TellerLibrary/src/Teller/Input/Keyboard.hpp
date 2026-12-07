@@ -134,6 +134,10 @@ namespace Teller
     // LoopCtrl::update()で読み取り、次のLoopCtrl::update()まで変わらない
     [[nodiscard]] virtual bool isCapsLockOn() const;
 
+    // Log::setForward(true)のLogから渡されたキーを、今の周期に押しているか離したか
+    // LoopCtrl::update()で切り替わり、次のLoopCtrl::update()まで変わらない
+    [[nodiscard]] virtual bool isForwarded() const;
+
     // 記号のキーは位置ではなく、getLayout()の配列でその記号を打つキーで読む
     // Shiftが要る記号はShiftを押しているときだけ、要らない記号はShiftを押していないときだけ反応する
     // 記号の判定には実際に押したキーとShiftだけを使い、セッターで押したShiftは使わない

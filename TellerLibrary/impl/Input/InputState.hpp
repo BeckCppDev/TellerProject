@@ -22,6 +22,10 @@ namespace Teller::Internal
     bool heldByDevice = false;
     bool heldByProgram = false;
 
+    // heldByDeviceがLogから渡されたものか
+    // heldByDeviceがtrueの間だけ意味を持つ
+    bool forwarded = false;
+
     // Signal::normalで呼ばれたか
     // falseのままcommit()を迎えると、heldByProgramをfalseにする
     bool calledByProgram = false;
@@ -52,7 +56,7 @@ namespace Teller::Internal
     InputState(const InputState&) = delete;
     InputState& operator=(const InputState&) = delete;
 
-    void pressByDevice(int button);
+    void pressByDevice(int button, bool fromLog = false);
     void releaseByDevice(int button);
     // セッターで押しているボタンは押したまま
     void releaseAllByDevice();
@@ -72,5 +76,11 @@ namespace Teller::Internal
     // ボタンの番号で引く
     std::vector<ButtonRecord> records;
     std::vector<ButtonState> states;
+
+    // Logから渡されたボタンを、前のcommit()から後に離したか
+    bool forwardedReleased = false;
+
+    // commit()で確定した値
+    bool forwarded = false;
   };
 }

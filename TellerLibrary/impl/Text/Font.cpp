@@ -19,7 +19,8 @@ namespace Teller::Internal
 {
   namespace
   {
-    // 大きさを省けないので、受け付けない値を渡されたときだけ使う
+    // 受け付けない値を渡されたときに使う
+    // コンストラクタの既定の引数と揃える
     constexpr double fallbackSize = 16.0;
 
     // グローバルのフォントとWindowのデストラクタから呼ばれるので、破棄順に左右されないよう解放しない

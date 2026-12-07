@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Units/Pixels.hpp>
 
 #include <concepts>
@@ -151,6 +152,28 @@ namespace Teller
     template <typename T>
       requires (!std::same_as<T, bool>)
     void setShowWarnings(T) = delete;
+
+    // Logのウインドウに入ったキーを、つなぎ先のWindowのKeyboardに渡すか
+    // 最初はfalse
+    [[nodiscard]] virtual bool isForward() const;
+
+    // falseにすると、渡したキーは離したものとして扱う
+    virtual void setForward(bool forward);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setForward(T) = delete;
+
+    // 最初のフォントでは日本語を出せない
+    // 相対パスは実行ファイルの隣、パスを書いたcppのフォルダの順に探す
+    // 読めなかったときは警告を出して何もしない
+    virtual void setFont(AssetPath path);
+
+    // 最初は13で、setTextSize()を呼ばずにsetFont()でフォントを変えると16になる
+    [[nodiscard]] virtual double getTextSize() const;
+
+    // setFont()で変えたフォントでは、Fontの大きさと同じく1emのピクセル数
+    // 0以下、1000より大きい値、NaN、無限大は、警告を出して何もしない
+    virtual void setTextSize(Pixels size);
 
     // 値を前から順に並べて出す
     // 書き方は<format>の{}と同じ
