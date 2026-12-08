@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <iterator>
@@ -151,20 +152,29 @@ namespace Teller::Internal
       while (state.lines.size() > static_cast<std::size_t>(state.maxLines))
       {
         state.lines.pop_front();
+        ++state.droppedLines;
       }
     }
 
     void appendText(LogState& state, std::string_view text)
     {
+      const std::uint64_t now = currentLogMs();
       for (const char c : text)
       {
+        LogLine& line = state.lines.back();
+        if (!line.hasTime)
+        {
+          line.ms = now;
+          line.hasTime = true;
+        }
+
         if (c == '\n')
         {
           state.lines.emplace_back();
         }
         else
         {
-          state.lines.back() += c;
+          line.text += c;
         }
       }
       trimLines(state);
@@ -213,7 +223,7 @@ namespace Teller::Internal
           continue;
         }
         // 改行前の行と混ざらないよう新しい行から始める
-        if (!state->lines.back().empty())
+        if (!state->lines.back().text.empty())
         {
           appendText(*state, "\n");
         }
@@ -508,6 +518,16 @@ namespace Teller
 #if TELLER_LOG_ENABLED
     Internal::trimLines(*state_);
 #endif
+  }
+
+  bool Log::isShowTime() const
+  {
+    return state_->showTime;
+  }
+
+  void Log::setShowTime(bool show)
+  {
+    state_->showTime = show;
   }
 
   bool Log::isShowWarnings() const

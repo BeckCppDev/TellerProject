@@ -144,6 +144,15 @@ namespace Teller
     // 0以下は警告を出して何もしない
     virtual void setMaxLines(int lines);
 
+    // 行の左に、その行を出した時刻(LoopCtrlのgetMs())を表示するか
+    // ウインドウのTimeのボタンでも切り替わる
+    // 最初はtrue
+    [[nodiscard]] virtual bool isShowTime() const;
+    virtual void setShowTime(bool show);
+    template <typename T>
+      requires (!std::same_as<T, bool>)
+    void setShowTime(T) = delete;
+
     // 最初はコンストラクタで決めた値
     [[nodiscard]] virtual bool isShowWarnings() const;
 

@@ -7,6 +7,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
+#include <string>
+
 namespace Teller::Internal
 {
   // 失敗したときは作りかけのものを片付けてfalseを返す
@@ -23,6 +26,12 @@ namespace Teller::Internal
   void releaseForwardedKeys(LogState& state);
 
   void handleLogWindowEvent(LogState& state, const SDL_Event& event);
+
+  // LoopCtrlのgetMs()と同じ時刻
+  [[nodiscard]] std::uint64_t currentLogMs();
+
+  // "01:02:03.456 -> "の形
+  [[nodiscard]] std::string formatLogTime(std::uint64_t ms);
 
   // 呼ぶ側でlogMutex()を取る
   void renderLogWindow(LogState& state);

@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -22,14 +23,21 @@
   #define TELLER_LOG_ENABLED false
 #endif
 
+struct ImFont;
 struct ImGuiContext;
 
 namespace Teller::Internal
 {
-  // Dear ImGuiの既定のフォント(幅7px、行17px)で80文字×24行が入る大きさ
-  // 時刻の列16文字、スクロールバー14px、下部の帯27px、余白8pxを含む
-  constexpr int defaultLogWidth = 7 * (80 + 16) + 14 + 8 * 2;
-  constexpr int defaultLogHeight = 17 * 24 + 27 + 8 * 2;
+  // 画面の部品の大きさ(px)
+  constexpr int logTimePadding = 4;
+  constexpr int logTextPaddingX = 6;
+  constexpr int logTextPaddingY = 8;
+  constexpr int logScrollbarWidth = 14;
+  constexpr int logBandHeight = 27;
+
+  // Dear ImGuiの既定のフォント(幅7px、行17px)で、16文字の時刻の列と80文字×24行が入る大きさ
+  constexpr int defaultLogWidth = logTimePadding + 7 * (16 + 80) + logTextPaddingX * 2 + logScrollbarWidth;
+  constexpr int defaultLogHeight = logTextPaddingY * 2 + 17 * 24 + logBandHeight;
 
   constexpr int defaultMaxLines = 10000;
 
@@ -49,6 +57,35 @@ namespace Teller::Internal
     bool alwaysOnTop = false;
   };
 
+  struct LogLine
+  {
+    std::string text;
+
+    // 行に最初の文字が出た時刻
+    // 空の行では改行した時刻
+    std::uint64_t ms = 0;
+
+    // まだ何も出していない行はfalse
+    bool hasTime = false;
+  };
+
+  // 表示している位置
+  // 開くたびに最初の値に戻る
+  struct LogView
+  {
+    // テキストをクリックしてから他の所をクリックするまでtrue
+    bool paused = false;
+
+    bool atBottom = true;
+
+    float scrollY = 0.0f;
+
+    // 前に描いたときの値
+    float lineHeight = 0.0f;
+    std::uint64_t addedLines = 0;
+    std::uint64_t droppedLines = 0;
+  };
+
   struct LogState
   {
     // Windowが先に消えるとnullptr
@@ -57,6 +94,8 @@ namespace Teller::Internal
     LogSettings settings;
 
     bool showWarnings = true;
+
+    bool showTime = true;
 
     bool forward = false;
 
@@ -80,12 +119,25 @@ namespace Teller::Internal
 
     // 最後の要素は改行前の行
     // logMutex()を取って触る
-    std::deque<std::string> lines{ std::string() };
+    std::deque<LogLine> lines{ LogLine() };
+
+    // maxLinesを超えて消えた行の数
+    // logMutex()を取って触る
+    std::uint64_t droppedLines = 0;
+
+    LogView view;
 
     // 開いている間だけ持つ
     SDL_Window* handle = nullptr;
     SDL_Renderer* renderer = nullptr;
     ImGuiContext* imgui = nullptr;
+
+    // 下部の帯のボタンのフォント
+    // setFont()とsetTextSize()では変わらない
+    ImFont* bandFont = nullptr;
+
+    // フォーカスを得るクリックを補い、まだ離していないときはtrue
+    bool focusClickHeld = false;
 
     // Dear ImGuiの経過時間にだけ使う
     Uint64 lastRenderNs = 0;

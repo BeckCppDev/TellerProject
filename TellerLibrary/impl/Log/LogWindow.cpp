@@ -4,6 +4,7 @@
 #if TELLER_LOG_ENABLED
 
 #include <Input/InputBus.hpp>
+#include <Loop/ClockInternal.hpp>
 #include <Window/WindowInternal.hpp>
 
 #include <imgui.h>
@@ -12,6 +13,9 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -26,6 +30,20 @@ namespace Teller::Internal
 
     // 文字の絵をためる画像が足りなくなるとDear ImGuiがassertで止まるので、これより大きい文字は拡大して描く
     constexpr double maxGlyphHeight = 256.0;
+
+    constexpr ImU32 textAreaColor = IM_COL32(16, 17, 20, 255);
+    constexpr ImU32 timeColumnColor = IM_COL32(30, 33, 41, 255);
+    constexpr ImU32 bandColor = IM_COL32(48, 53, 66, 255);
+
+    constexpr ImU32 textColor = IM_COL32(230, 230, 230, 255);
+    constexpr ImU32 timeColor = IM_COL32(130, 140, 160, 255);
+
+    constexpr ImU32 buttonColor = IM_COL32(66, 73, 91, 255);
+    constexpr ImU32 buttonHoveredColor = IM_COL32(84, 93, 116, 255);
+    constexpr ImU32 buttonActiveColor = IM_COL32(100, 111, 138, 255);
+
+    // 時刻の列を出している間のTimeのボタン
+    constexpr ImU32 buttonOnColor = IM_COL32(52, 98, 160, 255);
 
     // 配布後の原因調査のためReleaseでも出す
     void logError(const char* what)
@@ -115,6 +133,271 @@ namespace Teller::Internal
       }
       receiveKey(state.window, key.scancode, key.down, true);
     }
+
+    // SDL3はフォーカスを得るクリックを通知しないので補う
+    // SDL_HINT_MOUSE_FOCUS_CLICKTHROUGHは全てのウインドウにかかるので使わない
+    void addFocusClick(LogState& state)
+    {
+      float mouseX = 0.0f;
+      float mouseY = 0.0f;
+      if ((SDL_GetGlobalMouseState(&mouseX, &mouseY) & SDL_BUTTON_LMASK) == 0)
+      {
+        return;
+      }
+
+      int windowX = 0;
+      int windowY = 0;
+      int width = 0;
+      int height = 0;
+      SDL_GetWindowPosition(state.handle, &windowX, &windowY);
+      SDL_GetWindowSize(state.handle, &width, &height);
+      const float x = mouseX - static_cast<float>(windowX);
+      const float y = mouseY - static_cast<float>(windowY);
+
+      // タイトルバーと枠を除く
+      if (x < 0.0f || y < 0.0f || x >= static_cast<float>(width) || y >= static_cast<float>(height))
+      {
+        return;
+      }
+      ImGuiIO& io = ImGui::GetIO();
+      io.AddMousePosEvent(x, y);
+      io.AddMouseButtonEvent(0, true);
+      state.focusClickHeld = true;
+    }
+
+    // 補ったクリックは、離したことも通知されない
+    void releaseFocusClick(LogState& state)
+    {
+      if (state.focusClickHeld && (SDL_GetGlobalMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) == 0)
+      {
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        state.focusClickHeld = false;
+      }
+    }
+
+    void clearLines(LogState& state)
+    {
+      state.lines.assign(1, LogLine());
+      state.droppedLines = 0;
+      state.view = LogView();
+    }
+
+    // 下端を超えた分はBeginChild()が戻す
+    void updateScroll(LogState& state, float lineHeight, float areaHeight)
+    {
+      LogView& view = state.view;
+      const std::uint64_t addedLines = state.droppedLines + state.lines.size();
+      const float wheel = ImGui::GetIO().MouseWheel;
+
+      if (view.atBottom && !view.paused && wheel == 0.0f)
+      {
+        // ウインドウや文字の大きさが変わっても、一番下を見せ続ける
+        view.scrollY = static_cast<float>(state.lines.size()) * lineHeight;
+      }
+      else
+      {
+        // 文字の大きさが変わっても、上端の行を変えない
+        if (view.lineHeight > 0.0f)
+        {
+          view.scrollY *= lineHeight / view.lineHeight;
+        }
+
+        if (!view.paused)
+        {
+          view.scrollY += static_cast<float>(addedLines - view.addedLines) * lineHeight;
+        }
+
+        // 古い行が消えて詰まった分を戻す
+        view.scrollY -= static_cast<float>(state.droppedLines - view.droppedLines) * lineHeight;
+
+        // Dear ImGuiのホイールの動く量に合わせる
+        view.scrollY -= wheel * std::min(lineHeight * 5.0f, areaHeight * 0.67f);
+        view.scrollY = std::max(view.scrollY, 0.0f);
+      }
+
+      view.lineHeight = lineHeight;
+      view.addedLines = addedLines;
+      view.droppedLines = state.droppedLines;
+    }
+
+    // 文字の右の空白と空の行は含めない
+    bool isMouseOnText(const LogState& state, ImVec2 origin, float lineHeight)
+    {
+      // スクロールバーの上を除く
+      const ImDrawList* drawList = ImGui::GetWindowDrawList();
+      if (!ImGui::IsMouseHoveringRect(drawList->GetClipRectMin(), drawList->GetClipRectMax()))
+      {
+        return false;
+      }
+
+      const ImVec2 mouse = ImGui::GetMousePos();
+      const float row = std::floor((mouse.y - origin.y) / lineHeight);
+      if (row < 0.0f || row >= static_cast<float>(state.lines.size()))
+      {
+        return false;
+      }
+      const std::string& text = state.lines[static_cast<std::size_t>(row)].text;
+      const float width = ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+      return mouse.x >= origin.x && mouse.x < origin.x + width;
+    }
+
+    // 時刻の列を行に揃えるための値
+    struct VisibleLines
+    {
+      // 先頭の行の上端
+      float originY = 0.0f;
+      float lineHeight = 0.0f;
+
+      // 横のスクロールバーを除いた下端
+      float bottom = 0.0f;
+    };
+
+    VisibleLines drawTextArea(LogState& state, ImVec2 position, ImVec2 size)
+    {
+      const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
+      updateScroll(state, lineHeight, size.y);
+
+      ImGui::SetCursorPos(position);
+      // 横の0は自動、-1は変えない指定
+      ImGui::SetNextWindowContentSize(ImVec2(0.0f, static_cast<float>(state.lines.size()) * lineHeight));
+      ImGui::SetNextWindowScroll(ImVec2(-1.0f, state.view.scrollY));
+
+      // Dear ImGuiのホイールの処理はSetNextWindowScroll()で上書きされるので、updateScroll()で扱う
+      constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+      ImGui::BeginChild("Text", size, ImGuiChildFlags_AlwaysUseWindowPadding, flags);
+
+      const float wheelX = ImGui::GetIO().MouseWheelH;
+      if (wheelX != 0.0f)
+      {
+        ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() - wheelX * lineHeight * 2.0f));
+      }
+
+      // スクロールバーの操作と、端で戻された分を反映する
+      state.view.scrollY = ImGui::GetScrollY();
+      state.view.atBottom = state.view.scrollY >= ImGui::GetScrollMaxY();
+
+      const ImVec2 origin = ImGui::GetCursorScreenPos();
+
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+      {
+        state.view.paused = isMouseOnText(state, origin, lineHeight);
+      }
+
+      // 見えている行だけを描く
+      ImGuiListClipper clipper;
+      clipper.Begin(static_cast<int>(state.lines.size()), lineHeight);
+      while (clipper.Step())
+      {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+        {
+          const std::string& text = state.lines[static_cast<std::size_t>(i)].text;
+          ImGui::TextUnformatted(text.data(), text.data() + text.size());
+        }
+      }
+      clipper.End();
+
+      const VisibleLines visible{ .originY = origin.y, .lineHeight = lineHeight, .bottom = ImGui::GetWindowDrawList()->GetClipRectMax().y };
+      ImGui::EndChild();
+      return visible;
+    }
+
+    // 数字の幅が違うフォントで列の幅が揺れないよう、数字を0に揃えて測る
+    float measureTimeColumn()
+    {
+      std::string text = formatLogTime(currentLogMs());
+      std::replace_if(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }, '0');
+      return std::ceil(ImGui::CalcTextSize(text.c_str()).x) + static_cast<float>(logTimePadding);
+    }
+
+    void drawTimeColumn(const LogState& state, const VisibleLines& visible, ImVec2 size)
+    {
+      ImDrawList* drawList = ImGui::GetWindowDrawList();
+      drawList->AddRectFilled(ImVec2(0.0f, 0.0f), size, timeColumnColor);
+      drawList->PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(size.x, visible.bottom), true);
+
+      // 見えている行だけを描く
+      const auto first = static_cast<std::size_t>(std::max(0.0f, std::floor(-visible.originY / visible.lineHeight)));
+      for (std::size_t i = first; i < state.lines.size(); ++i)
+      {
+        const float y = visible.originY + static_cast<float>(i) * visible.lineHeight;
+        if (y >= visible.bottom)
+        {
+          break;
+        }
+        if (state.lines[i].hasTime)
+        {
+          drawList->AddText(ImVec2(static_cast<float>(logTimePadding), y), timeColor, formatLogTime(state.lines[i].ms).c_str());
+        }
+      }
+      drawList->PopClipRect();
+    }
+
+    void drawBand(LogState& state, float top)
+    {
+      const ImVec2 display = ImGui::GetIO().DisplaySize;
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(0.0f, top), display, bandColor);
+
+      // bandFontは日本語を出せない
+      constexpr const char* timeLabel = "Time";
+      constexpr const char* clearLabel = "Clear";
+      constexpr const char* bottomLabel = "Bottom";
+
+      ImGui::PushFont(state.bandFont, static_cast<float>(builtInTextSize));
+      const ImGuiStyle& style = ImGui::GetStyle();
+      const float gap = style.ItemSpacing.y;
+      const float labels = ImGui::CalcTextSize(timeLabel).x + ImGui::CalcTextSize(clearLabel).x + ImGui::CalcTextSize(bottomLabel).x;
+      const float width = labels + style.FramePadding.x * 6.0f + gap * 2.0f;
+      const float y = top + (static_cast<float>(logBandHeight) - ImGui::GetFrameHeight()) / 2.0f;
+      ImGui::SetCursorPos(ImVec2(std::max(gap, display.x - gap - width), y));
+
+      ImGui::PushStyleColor(ImGuiCol_Button, state.showTime ? buttonOnColor : buttonColor);
+      const bool timePressed = ImGui::Button(timeLabel);
+      ImGui::PopStyleColor();
+      if (timePressed)
+      {
+        state.showTime = !state.showTime;
+      }
+
+      ImGui::SameLine(0.0f, gap);
+      if (ImGui::Button(clearLabel))
+      {
+        clearLines(state);
+      }
+
+      ImGui::SameLine(0.0f, gap);
+      if (ImGui::Button(bottomLabel))
+      {
+        // 次のupdateScroll()で一番下へ動く
+        state.view.paused = false;
+        state.view.atBottom = true;
+      }
+      ImGui::PopFont();
+    }
+
+    void applyStyle()
+    {
+      ImGui::StyleColorsDark();
+      ImGuiStyle& style = ImGui::GetStyle();
+      style.WindowPadding = ImVec2(static_cast<float>(logTextPaddingX), static_cast<float>(logTextPaddingY));
+      style.WindowBorderSize = 0.0f;
+      style.ScrollbarSize = static_cast<float>(logScrollbarWidth);
+      style.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(textColor);
+      style.Colors[ImGuiCol_ChildBg] = ImGui::ColorConvertU32ToFloat4(textAreaColor);
+      style.Colors[ImGuiCol_Button] = ImGui::ColorConvertU32ToFloat4(buttonColor);
+      style.Colors[ImGuiCol_ButtonHovered] = ImGui::ColorConvertU32ToFloat4(buttonHoveredColor);
+      style.Colors[ImGuiCol_ButtonActive] = ImGui::ColorConvertU32ToFloat4(buttonActiveColor);
+    }
+  }
+
+  std::uint64_t currentLogMs()
+  {
+    return clockFrames() * 1000 / static_cast<std::uint64_t>(clockFps());
+  }
+
+  std::string formatLogTime(std::uint64_t ms)
+  {
+    const std::uint64_t seconds = ms / 1000;
+    return std::format("{:02}:{:02}:{:02}.{:03} -> ", seconds / 3600, seconds / 60 % 60, seconds % 60, ms % 1000);
   }
 
   bool openLogWindow(LogState& state)
@@ -168,7 +451,7 @@ namespace Teller::Internal
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
 
-    ImGui::StyleColorsDark();
+    applyStyle();
     const bool rendererReady = ImGui_ImplSDLRenderer3_Init(state.renderer);
     ImGui::SetCurrentContext(previous);
     if (!rendererReady)
@@ -178,6 +461,7 @@ namespace Teller::Internal
       return false;
     }
     applyLogFont(state);
+    state.view = LogView();
 
     state.lastRenderNs = SDL_GetTicksNS();
     showWithoutFocus(state.handle);
@@ -200,6 +484,8 @@ namespace Teller::Internal
       ImGui::DestroyContext(state.imgui);
       ImGui::SetCurrentContext(previous == state.imgui ? nullptr : previous);
       state.imgui = nullptr;
+      state.bandFont = nullptr;
+      state.focusClickHeld = false;
     }
     if (state.renderer != nullptr)
     {
@@ -222,7 +508,14 @@ namespace Teller::Internal
     ImGuiContext* previous = ImGui::GetCurrentContext();
     useContext(state);
     ImFontAtlas& fonts = *ImGui::GetIO().Fonts;
-    ImFont* oldFont = fonts.Fonts.empty() ? nullptr : fonts.Fonts[0];
+    ImFont* oldFont = ImGui::GetIO().FontDefault;
+
+    if (state.bandFont == nullptr)
+    {
+      ImFontConfig bandConfig;
+      bandConfig.SizePixels = static_cast<float>(builtInTextSize);
+      state.bandFont = fonts.AddFontDefaultBitmap(&bandConfig);
+    }
 
     // Dear ImGuiの大きさは行の高さで、整数に丸められる
     // 切り上げた分はExtraSizeScaleで戻す
@@ -233,10 +526,11 @@ namespace Teller::Internal
     config.ExtraSizeScale = static_cast<float>(exactHeight / lineHeight);
     config.RasterizerDensity = static_cast<float>(std::min(1.0, maxGlyphHeight / exactHeight));
 
+    ImFont* newFont = nullptr;
     if (!state.fontBytes.empty())
     {
       config.FontDataOwnedByAtlas = false;
-      fonts.AddFontFromMemoryTTF(state.fontBytes.data(), static_cast<int>(state.fontBytes.size()), config.SizePixels, &config);
+      newFont = fonts.AddFontFromMemoryTTF(state.fontBytes.data(), static_cast<int>(state.fontBytes.size()), config.SizePixels, &config);
     }
     else
     {
@@ -244,15 +538,15 @@ namespace Teller::Internal
       config.PixelSnapH = true;
       if (state.textSize == builtInTextSize)
       {
-        fonts.AddFontDefaultBitmap(&config);
+        newFont = fonts.AddFontDefaultBitmap(&config);
       }
       else
       {
-        fonts.AddFontDefaultVector(&config);
+        newFont = fonts.AddFontDefaultVector(&config);
       }
     }
 
-    // 先頭のフォントが使われるので、足した後に古いフォントを消す
+    ImGui::GetIO().FontDefault = newFont;
     if (oldFont != nullptr)
     {
       fonts.RemoveFont(oldFont);
@@ -336,8 +630,15 @@ namespace Teller::Internal
       case SDL_EVENT_WINDOW_FOCUS_LOST:
       {
         io.AddFocusEvent(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
-        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
         {
+          addFocusClick(state);
+        }
+        else
+        {
+          // 別のウインドウのクリックはフォーカスを失ったことで判定する
+          state.view.paused = false;
+
           // 離した通知は移った先のウインドウに届く
           releaseForwardedKeys(state);
         }
@@ -385,34 +686,25 @@ namespace Teller::Internal
     io.DeltaTime = elapsed > 0.0 ? static_cast<float>(elapsed) : 1.0f / 1000.0f;
     state.lastRenderNs = now;
 
+    releaseFocusClick(state);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui::NewFrame();
 
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
     ImGui::SetNextWindowSize(io.DisplaySize);
-    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("Log", nullptr, flags);
+    ImGui::PopStyleVar();
 
-    // 一番下を見ていたときだけ、行が増えても一番下を見せ続ける
-    const bool followBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
-
-    // 見えている行だけを描く
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(state.lines.size()));
-    while (clipper.Step())
+    const float bandTop = std::max(1.0f, io.DisplaySize.y - static_cast<float>(logBandHeight));
+    const float timeWidth = state.showTime ? measureTimeColumn() : 0.0f;
+    const VisibleLines visible = drawTextArea(state, ImVec2(timeWidth, 0.0f), ImVec2(std::max(1.0f, io.DisplaySize.x - timeWidth), bandTop));
+    if (state.showTime)
     {
-      for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-      {
-        const std::string& line = state.lines[static_cast<std::size_t>(i)];
-        ImGui::TextUnformatted(line.data(), line.data() + line.size());
-      }
+      drawTimeColumn(state, visible, ImVec2(timeWidth, bandTop));
     }
-    clipper.End();
-
-    if (followBottom)
-    {
-      ImGui::SetScrollHereY(1.0f);
-    }
+    drawBand(state, bandTop);
     ImGui::End();
 
     ImGui::Render();
