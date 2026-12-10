@@ -10,12 +10,16 @@
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
 
+// ImTextCountUtf8BytesFromChar()
+#include <imgui_internal.h>
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +38,8 @@ namespace Teller::Internal
     constexpr ImU32 textAreaColor = IM_COL32(16, 17, 20, 255);
     constexpr ImU32 timeColumnColor = IM_COL32(30, 33, 41, 255);
     constexpr ImU32 bandColor = IM_COL32(48, 53, 66, 255);
+
+    constexpr ImU32 selectionColor = IM_COL32(38, 79, 120, 255);
 
     constexpr ImU32 textColor = IM_COL32(230, 230, 230, 255);
     constexpr ImU32 timeColor = IM_COL32(130, 140, 160, 255);
@@ -241,6 +247,381 @@ namespace Teller::Internal
       return mouse.x >= origin.x && mouse.x < origin.x + width;
     }
 
+    // ImGui::CalcTextSize()は切り上げるので使わない
+    float measureText(const std::string& text, std::size_t bytes)
+    {
+      const char* begin = text.data();
+      return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, begin, begin + std::min(bytes, text.size())).x;
+    }
+
+    // マウスに近い文字の境目
+    // 行の範囲の外では、最初の行の先頭か最後の行の末尾に寄せる
+    LogTextPoint findTextPoint(const LogState& state, ImVec2 origin, float lineHeight)
+    {
+      const ImVec2 mouse = ImGui::GetMousePos();
+      const std::size_t lastIndex = state.lines.size() - 1;
+      const float row = std::floor((mouse.y - origin.y) / lineHeight);
+      if (row < 0.0f)
+      {
+        return { .line = state.droppedLines, .byte = 0 };
+      }
+      if (row > static_cast<float>(lastIndex))
+      {
+        return { .line = state.droppedLines + lastIndex, .byte = state.lines[lastIndex].text.size() };
+      }
+
+      const auto index = static_cast<std::size_t>(row);
+      const std::string& text = state.lines[index].text;
+      const float x = mouse.x - origin.x;
+      if (x <= 0.0f)
+      {
+        return { .line = state.droppedLines + index, .byte = 0 };
+      }
+
+      // hitはマウスの下の文字
+      const char* begin = text.data();
+      const char* end = begin + text.size();
+      const char* hit = end;
+      ImFont* font = ImGui::GetFont();
+      const float size = ImGui::GetFontSize();
+      const float before = font->CalcTextSizeA(size, x, 0.0f, begin, end, &hit).x;
+      if (hit < end)
+      {
+        const char* next = hit + ImTextCountUtf8BytesFromChar(hit, end);
+        const float width = font->CalcTextSizeA(size, FLT_MAX, 0.0f, hit, next).x;
+        if (x - before > width / 2.0f)
+        {
+          hit = next;
+        }
+      }
+      return { .line = state.droppedLines + index, .byte = static_cast<std::size_t>(hit - begin) };
+    }
+
+    // マウスの下の文字の頭
+    // 文字の右なら行の末尾、行の範囲の外ではfindTextPoint()と同じ
+    LogTextPoint findCharPoint(const LogState& state, ImVec2 origin, float lineHeight)
+    {
+      const ImVec2 mouse = ImGui::GetMousePos();
+      const std::size_t lastIndex = state.lines.size() - 1;
+      const float row = std::floor((mouse.y - origin.y) / lineHeight);
+      if (row < 0.0f)
+      {
+        return { .line = state.droppedLines, .byte = 0 };
+      }
+      if (row > static_cast<float>(lastIndex))
+      {
+        return { .line = state.droppedLines + lastIndex, .byte = state.lines[lastIndex].text.size() };
+      }
+
+      const auto index = static_cast<std::size_t>(row);
+      const std::string& text = state.lines[index].text;
+      const float x = mouse.x - origin.x;
+      if (x <= 0.0f)
+      {
+        return { .line = state.droppedLines + index, .byte = 0 };
+      }
+
+      const char* begin = text.data();
+      const char* end = begin + text.size();
+      const char* hit = end;
+      ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), x, 0.0f, begin, end, &hit);
+      return { .line = state.droppedLines + index, .byte = static_cast<std::size_t>(hit - begin) };
+    }
+
+    struct SelectionRange
+    {
+      LogTextPoint first;
+      LogTextPoint last;
+    };
+
+    // 消えた行を除き、何も残らなければ空を返す
+    std::optional<SelectionRange> findSelection(const LogState& state)
+    {
+      const LogView& view = state.view;
+      if (view.selectionStart == view.selectionEnd)
+      {
+        return std::nullopt;
+      }
+      SelectionRange range{ .first = std::min(view.selectionStart, view.selectionEnd), .last = std::max(view.selectionStart, view.selectionEnd) };
+
+      const LogTextPoint oldest{ .line = state.droppedLines, .byte = 0 };
+      const LogTextPoint newest{ .line = state.droppedLines + state.lines.size() - 1, .byte = state.lines.back().text.size() };
+      range.first = std::max(range.first, oldest);
+      range.last = std::min(range.last, newest);
+      if (range.first >= range.last)
+      {
+        return std::nullopt;
+      }
+      return range;
+    }
+
+    struct LinePart
+    {
+      std::size_t from = 0;
+      std::size_t to = 0;
+
+      // 行末の改行も含むか
+      bool newline = false;
+    };
+
+    std::optional<LinePart> findLinePart(const LogState& state, const SelectionRange& range, std::size_t index)
+    {
+      const std::uint64_t line = state.droppedLines + index;
+      if (line < range.first.line || line > range.last.line)
+      {
+        return std::nullopt;
+      }
+      // 選んだ後に行が短くなることがある
+      const std::size_t length = state.lines[index].text.size();
+      return LinePart{
+        .from = line == range.first.line ? std::min(range.first.byte, length) : 0,
+        .to = line == range.last.line ? std::min(range.last.byte, length) : length,
+        .newline = line != range.last.line,
+      };
+    }
+
+    // positionは行の左上
+    // マウスが塗った所の上ならtrueを返す
+    bool drawSelection(const LogState& state, const SelectionRange& range, std::size_t index, ImVec2 position, float lineHeight)
+    {
+      const std::optional<LinePart> part = findLinePart(state, range, index);
+      if (!part)
+      {
+        return false;
+      }
+      const std::string& text = state.lines[index].text;
+      const float left = position.x + measureText(text, part->from);
+      float right = position.x + measureText(text, part->to);
+
+      // 改行を選んだことを空白1文字分の幅で示す
+      if (part->newline)
+      {
+        right += measureText(" ", 1);
+      }
+      if (right <= left)
+      {
+        return false;
+      }
+
+      const ImVec2 min(left, position.y);
+      const ImVec2 max(right, position.y + lineHeight);
+      ImGui::GetWindowDrawList()->AddRectFilled(min, max, selectionColor);
+      return ImGui::IsMouseHoveringRect(min, max);
+    }
+
+    // 失敗したときは選択を残す
+    // WindowsではSDL3が\nを\r\nに変える
+    void copySelection(LogState& state, const SelectionRange& range)
+    {
+      std::string copied;
+      for (std::size_t index = static_cast<std::size_t>(range.first.line - state.droppedLines); index < state.lines.size(); ++index)
+      {
+        const std::optional<LinePart> part = findLinePart(state, range, index);
+        if (!part)
+        {
+          break;
+        }
+        copied.append(state.lines[index].text, part->from, part->to - part->from);
+        if (part->newline)
+        {
+          copied += '\n';
+        }
+      }
+
+      if (!SDL_SetClipboardText(copied.c_str()))
+      {
+        logError("SDL_SetClipboardText");
+        return;
+      }
+      state.view.selectionEnd = state.view.selectionStart;
+      state.view.paused = false;
+    }
+
+    // 単語は英数字と_の続き、またはASCII以外の文字の続き
+    // 空白も続く所をまとめ、記号は1文字ずつにする
+    enum class CharKind
+    {
+      word,
+      space,
+      symbol,
+    };
+
+    // UTF-8の2バイト目以降も0x80以上なので、バイトごとに判定できる
+    CharKind kindOf(char c)
+    {
+      const auto byte = static_cast<unsigned char>(c);
+      const bool letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
+      const bool digit = byte >= '0' && byte <= '9';
+      if (letter || digit || byte == '_' || byte >= 0x80)
+      {
+        return CharKind::word;
+      }
+      if (byte == ' ' || byte == '\t')
+      {
+        return CharKind::space;
+      }
+      return CharKind::symbol;
+    }
+
+    // pointの文字を含む単語か行
+    // 単語でpointが行末のときは幅のない範囲を返す
+    SelectionRange findUnitAround(const LogState& state, LogTextPoint point, LogSelectUnit unit)
+    {
+      const std::string& text = state.lines[static_cast<std::size_t>(point.line - state.droppedLines)].text;
+      if (unit == LogSelectUnit::line)
+      {
+        return { .first = { .line = point.line, .byte = 0 }, .last = { .line = point.line, .byte = text.size() } };
+      }
+      if (point.byte >= text.size())
+      {
+        return { .first = point, .last = point };
+      }
+
+      std::size_t from = point.byte;
+      std::size_t to = from + static_cast<std::size_t>(ImTextCountUtf8BytesFromChar(text.data() + from, text.data() + text.size()));
+      const CharKind kind = kindOf(text[from]);
+      if (kind != CharKind::symbol)
+      {
+        while (from > 0 && kindOf(text[from - 1]) == kind)
+        {
+          --from;
+        }
+        while (to < text.size() && kindOf(text[to]) == kind)
+        {
+          ++to;
+        }
+      }
+      return { .first = { .line = point.line, .byte = from }, .last = { .line = point.line, .byte = to } };
+    }
+
+    // コピーしたらtrueを返す
+    // コピーに使ったCは、押したことも離したこともつなぎ先へ渡さない
+    bool handleCopyKey(LogState& state, const SDL_KeyboardEvent& key)
+    {
+      if (!key.down)
+      {
+        return std::erase(state.copyKeys, key.scancode) > 0;
+      }
+      if (key.repeat || key.key != SDLK_C || (key.mod & SDL_KMOD_CTRL) == 0)
+      {
+        return false;
+      }
+
+      const std::lock_guard lock(logMutex());
+      const std::optional<SelectionRange> selection = findSelection(state);
+      if (!selection)
+      {
+        return false;
+      }
+      copySelection(state, *selection);
+      state.copyKeys.push_back(key.scancode);
+      return true;
+    }
+
+    // ダブルクリックで単語、トリプルクリックで行を選び、引っ張るとその単位で広げる
+    // 領域の外へ引っ張ると、その向きへスクロールする
+    // BeginChild()の中で呼ぶ
+    void updateSelection(LogState& state, ImVec2 origin, float lineHeight)
+    {
+      LogView& view = state.view;
+      const ImDrawList* drawList = ImGui::GetWindowDrawList();
+      const ImVec2 areaMin = drawList->GetClipRectMin();
+      const ImVec2 areaMax = drawList->GetClipRectMax();
+
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+      {
+        // 範囲にスクロールバーは含まない
+        view.selecting = ImGui::IsMouseHoveringRect(areaMin, areaMax);
+        view.unit = LogSelectUnit::character;
+        view.selectionStart = view.selecting ? findTextPoint(state, origin, lineHeight) : LogTextPoint();
+        view.selectionEnd = view.selectionStart;
+
+        const int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+        if (view.selecting && clicks >= 2)
+        {
+          // 単語は文字の上、行は行のある所でだけ選ぶ
+          const float row = std::floor((ImGui::GetMousePos().y - origin.y) / lineHeight);
+          const bool onLine = row >= 0.0f && row < static_cast<float>(state.lines.size());
+          view.unit = clicks == 2 ? LogSelectUnit::word : LogSelectUnit::line;
+          view.selecting = view.unit == LogSelectUnit::word ? isMouseOnText(state, origin, lineHeight) : onLine;
+          if (view.selecting)
+          {
+            const SelectionRange anchor = findUnitAround(state, findCharPoint(state, origin, lineHeight), view.unit);
+            view.anchorFirst = anchor.first;
+            view.anchorLast = anchor.last;
+            view.selectionStart = anchor.first;
+            view.selectionEnd = anchor.last;
+            view.paused = true;
+          }
+          else
+          {
+            view.unit = LogSelectUnit::character;
+          }
+        }
+      }
+
+      if (!view.selecting)
+      {
+        return;
+      }
+      if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+      {
+        view.selecting = false;
+        view.unit = LogSelectUnit::character;
+        return;
+      }
+
+      // ウインドウの外へ出たと通知された後は位置が分からない
+      if (!ImGui::IsMousePosValid())
+      {
+        return;
+      }
+      if (view.unit == LogSelectUnit::character)
+      {
+        view.selectionEnd = findTextPoint(state, origin, lineHeight);
+      }
+      else
+      {
+        // 前へ引っ張ったときは、最初に選んだ範囲の後ろの端を起点にする
+        const SelectionRange around = findUnitAround(state, findCharPoint(state, origin, lineHeight), view.unit);
+        if (around.first < view.anchorFirst)
+        {
+          view.selectionStart = view.anchorLast;
+          view.selectionEnd = around.first;
+        }
+        else
+        {
+          view.selectionStart = view.anchorFirst;
+          view.selectionEnd = std::max(around.last, view.anchorLast);
+        }
+      }
+
+      if (view.selectionStart != view.selectionEnd)
+      {
+        view.paused = true;
+      }
+
+      // 描くたびに1行分ずつ動かす
+      // 縦はupdateScroll()で反映する
+      const ImVec2 mouse = ImGui::GetMousePos();
+      if (mouse.y < areaMin.y)
+      {
+        view.scrollY = std::max(0.0f, view.scrollY - lineHeight);
+      }
+      else if (mouse.y >= areaMax.y)
+      {
+        view.scrollY = std::min(ImGui::GetScrollMaxY(), view.scrollY + lineHeight);
+      }
+      if (mouse.x < areaMin.x)
+      {
+        ImGui::SetScrollX(std::max(0.0f, ImGui::GetScrollX() - lineHeight));
+      }
+      else if (mouse.x >= areaMax.x)
+      {
+        ImGui::SetScrollX(std::min(ImGui::GetScrollMaxX(), ImGui::GetScrollX() + lineHeight));
+      }
+    }
+
     // 時刻の列を行に揃えるための値
     struct VisibleLines
     {
@@ -282,6 +663,11 @@ namespace Teller::Internal
       {
         state.view.paused = isMouseOnText(state, origin, lineHeight);
       }
+      updateSelection(state, origin, lineHeight);
+
+      // 選んだ所の上の右クリックだけでコピーする
+      const std::optional<SelectionRange> selection = findSelection(state);
+      bool copyRequested = false;
 
       // 見えている行だけを描く
       ImGuiListClipper clipper;
@@ -290,11 +676,23 @@ namespace Teller::Internal
       {
         for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
         {
-          const std::string& text = state.lines[static_cast<std::size_t>(i)].text;
+          const auto index = static_cast<std::size_t>(i);
+
+          // 文字の背景になるよう先に塗る
+          if (selection && drawSelection(state, *selection, index, ImGui::GetCursorScreenPos(), lineHeight) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+          {
+            copyRequested = true;
+          }
+          const std::string& text = state.lines[index].text;
           ImGui::TextUnformatted(text.data(), text.data() + text.size());
         }
       }
       clipper.End();
+
+      if (copyRequested)
+      {
+        copySelection(state, *selection);
+      }
 
       const VisibleLines visible{ .originY = origin.y, .lineHeight = lineHeight, .bottom = ImGui::GetWindowDrawList()->GetClipRectMax().y };
       ImGui::EndChild();
@@ -472,6 +870,7 @@ namespace Teller::Internal
   {
     // 閉じた後は離した通知が届かない
     releaseForwardedKeys(state);
+    state.copyKeys.clear();
 
     if (state.imgui != nullptr)
     {
@@ -641,13 +1040,17 @@ namespace Teller::Internal
 
           // 離した通知は移った先のウインドウに届く
           releaseForwardedKeys(state);
+          state.copyKeys.clear();
         }
         break;
       }
       case SDL_EVENT_KEY_DOWN:
       case SDL_EVENT_KEY_UP:
       {
-        forwardKey(state, event.key);
+        if (!handleCopyKey(state, event.key))
+        {
+          forwardKey(state, event.key);
+        }
         break;
       }
       default:

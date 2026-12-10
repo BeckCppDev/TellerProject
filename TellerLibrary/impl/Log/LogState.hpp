@@ -4,6 +4,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -69,12 +71,46 @@ namespace Teller::Internal
     bool hasTime = false;
   };
 
+  // 古い行が消えても同じ文字を指すよう、lineは消えた行も数えた通し番号
+  struct LogTextPoint
+  {
+    std::uint64_t line = 0;
+
+    // 行頭からのバイト数で、文字の境目を指す
+    std::size_t byte = 0;
+
+    auto operator<=>(const LogTextPoint&) const = default;
+  };
+
+  // 引っ張ったときに選択を広げる単位
+  enum class LogSelectUnit
+  {
+    character,
+    word,
+    line,
+  };
+
   // 表示している位置
   // 開くたびに最初の値に戻る
   struct LogView
   {
-    // テキストをクリックしてから他の所をクリックするまでtrue
+    // テキストをクリックするか選んでから、他の所をクリックするかコピーするまでtrue
     bool paused = false;
+
+    // 左ボタンで選んでいる間はtrue
+    bool selecting = false;
+
+    LogSelectUnit unit = LogSelectUnit::character;
+
+    // ダブルクリックやトリプルクリックで選んだ範囲
+    // 引っ張っている間も常に含める
+    LogTextPoint anchorFirst;
+    LogTextPoint anchorLast;
+
+    // 同じなら何も選んでいない
+    // 前後は入れ替わることがある
+    LogTextPoint selectionStart;
+    LogTextPoint selectionEnd;
 
     bool atBottom = true;
 
@@ -101,6 +137,10 @@ namespace Teller::Internal
 
     // windowのKeyboardに渡し、まだ離していないキー
     std::vector<SDL_Scancode> forwardedKeys;
+
+    // Ctrl+Cのコピーに使い、まだ離していないC
+    // 離したこともwindowのKeyboardに渡さない
+    std::vector<SDL_Scancode> copyKeys;
 
     // 空なら既定のフォントを使う
     // 開いている間はDear ImGuiが参照し続ける
