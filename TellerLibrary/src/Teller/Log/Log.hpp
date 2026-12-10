@@ -3,9 +3,11 @@
 #include <Teller/Asset/AssetPath.hpp>
 #include <Teller/Units/Pixels.hpp>
 
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -71,6 +73,74 @@ namespace Teller
       {
         appendLogValue(out, static_cast<unsigned long long>(value));
       }
+    }
+
+    // printf()に渡された値1つ
+    struct LogFormatValue
+    {
+      enum class Kind
+      {
+        integer,
+        real,
+        text,
+        // const char*で、%sと%pの両方に使える
+        charPointer,
+        pointer,
+      };
+
+      Kind kind = Kind::integer;
+
+      // 負の数は64bitに符号拡張して入れる
+      unsigned long long bits = 0;
+      bool isSigned = false;
+
+      // 元の整数の型のバイト数
+      std::size_t bytes = 0;
+
+      double real = 0.0;
+      std::string_view text;
+      const void* pointer = nullptr;
+    };
+
+    // print()に渡せるものに加えて、%pのためにポインタも受け付ける
+    template <typename T>
+    concept LogFormattable = LogValue<T> || std::convertible_to<const T&, const void*>;
+
+    template <LogFormattable T>
+    [[nodiscard]] LogFormatValue logFormatValueOf(const T& value)
+    {
+      using Kind = LogFormatValue::Kind;
+      LogFormatValue result;
+      if constexpr (std::floating_point<T>)
+      {
+        result.kind = Kind::real;
+        result.real = static_cast<double>(value);
+      }
+      else if constexpr (std::is_arithmetic_v<T>)
+      {
+        result.kind = Kind::integer;
+        result.bits = static_cast<unsigned long long>(value);
+        result.isSigned = std::is_signed_v<T>;
+        result.bytes = sizeof(T);
+      }
+      else if constexpr (LogValue<T> && std::is_pointer_v<std::decay_t<T>>)
+      {
+        const char* text = value;
+        result.kind = Kind::charPointer;
+        result.text = text == nullptr ? std::string_view("(null)") : std::string_view(text);
+        result.pointer = text;
+      }
+      else if constexpr (LogValue<T>)
+      {
+        result.kind = Kind::text;
+        result.text = value;
+      }
+      else
+      {
+        result.kind = Kind::pointer;
+        result.pointer = value;
+      }
+      return result;
     }
   }
 
@@ -204,10 +274,23 @@ namespace Teller
       write(text);
     }
 
+    // formatの%から始まる指定を、後ろの値で前から順に置き換えて出す
+    // 指定の書き方はCのprintfと同じで、%n、%ls、%lcだけは使えない
+    // 最後に改行しないので、改行するときはformatに\nを書く
+    // %sにはstd::stringも渡せ、%fなどの小数の指定には整数も渡せる
+    // 値の型か数が指定と合わないときは、警告を出して何も出さない
+    template <Internal::LogFormattable... Values>
+    void printf(std::string_view format, const Values&... values)
+    {
+      const std::array<Internal::LogFormatValue, sizeof...(Values)> list{ Internal::logFormatValueOf(values)... };
+      writeFormat(format, list);
+    }
+
   private:
     friend struct Internal::LogAccess;
 
     void write(std::string_view text);
+    void writeFormat(std::string_view format, std::span<const Internal::LogFormatValue> values);
 
     std::unique_ptr<Internal::LogState> state_;
   };

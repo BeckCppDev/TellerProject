@@ -11,16 +11,22 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -178,6 +184,448 @@ namespace Teller::Internal
         }
       }
       trimLines(state);
+    }
+
+    // printf()の書式の、%から始まる指定1つ
+    struct FormatSpec
+    {
+      // 書式の中での範囲
+      std::size_t begin = 0;
+      std::size_t end = 0;
+
+      std::string flags;
+
+      std::optional<int> width;
+      std::optional<int> precision;
+
+      // *と書かれ、数を値から読むならtrue
+      bool widthFromValue = false;
+      bool precisionFromValue = false;
+
+      // hhなら1、hなら2で、値をこのバイト数に切り詰める
+      // 0なら切り詰めない
+      std::size_t shortBytes = 0;
+
+      char conversion = '\0';
+
+      [[nodiscard]] std::size_t valueCount() const
+      {
+        return (widthFromValue ? 1u : 0u) + (precisionFromValue ? 1u : 0u) + (conversion != '%' ? 1u : 0u);
+      }
+    };
+
+    // 書かれていなければnumberを変えない
+    // intに収まらないときはfalseを返す
+    bool parseFormatNumber(std::string_view format, std::size_t& at, std::optional<int>& number)
+    {
+      const char* const begin = format.data() + at;
+      const char* const end = format.data() + format.size();
+      if (begin == end || *begin < '0' || *begin > '9')
+      {
+        return true;
+      }
+      int value = 0;
+      const std::from_chars_result result = std::from_chars(begin, end, value);
+      if (result.ec != std::errc())
+      {
+        return false;
+      }
+      number = value;
+      at += static_cast<std::size_t>(result.ptr - begin);
+      return true;
+    }
+
+    // beginは%の位置
+    // 使えない書き方なら空を返す
+    std::optional<FormatSpec> parseFormatSpec(std::string_view format, std::size_t begin)
+    {
+      FormatSpec spec;
+      spec.begin = begin;
+      std::size_t at = begin + 1;
+
+      const auto peek = [&]
+      {
+        return at < format.size() ? format[at] : '\0';
+      };
+      const auto skip = [&](char expected)
+      {
+        if (peek() != expected)
+        {
+          return false;
+        }
+        ++at;
+        return true;
+      };
+
+      if (skip('%'))
+      {
+        spec.conversion = '%';
+        spec.end = at;
+        return spec;
+      }
+
+      while (at < format.size() && std::string_view("-+ #0").find(format[at]) != std::string_view::npos)
+      {
+        spec.flags += format[at];
+        ++at;
+      }
+
+      if (skip('*'))
+      {
+        spec.widthFromValue = true;
+      }
+      else if (!parseFormatNumber(format, at, spec.width))
+      {
+        return std::nullopt;
+      }
+
+      if (skip('.'))
+      {
+        if (skip('*'))
+        {
+          spec.precisionFromValue = true;
+        }
+        else
+        {
+          // 点だけで数がなければ0と同じ
+          spec.precision = 0;
+          if (!parseFormatNumber(format, at, spec.precision))
+          {
+            return std::nullopt;
+          }
+        }
+      }
+
+      // 値の型は分かっているので、hhとhの他は読み飛ばす
+      bool wide = false;
+      if (skip('h'))
+      {
+        spec.shortBytes = skip('h') ? 1 : 2;
+      }
+      else if (skip('l'))
+      {
+        wide = true;
+        skip('l');
+      }
+      else if (!skip('j') && !skip('z') && !skip('t'))
+      {
+        skip('L');
+      }
+
+      spec.conversion = peek();
+      if (spec.conversion == '\0' || std::string_view("diuoxXfFeEgGaAcsp").find(spec.conversion) == std::string_view::npos)
+      {
+        return std::nullopt;
+      }
+      // %lsと%lcはwchar_tの指定
+      if (wide && (spec.conversion == 's' || spec.conversion == 'c'))
+      {
+        return std::nullopt;
+      }
+      spec.end = at + 1;
+      return spec;
+    }
+
+    template <typename T>
+    void appendWithSnprintf(std::string& out, const std::string& spec, T value)
+    {
+      const int length = std::snprintf(nullptr, 0, spec.c_str(), value);
+      if (length <= 0)
+      {
+        return;
+      }
+      const std::size_t before = out.size();
+      // 終端の'\0'の分も確保する
+      out.resize(before + static_cast<std::size_t>(length) + 1);
+      std::snprintf(out.data() + before, static_cast<std::size_t>(length) + 1, spec.c_str(), value);
+      out.pop_back();
+    }
+
+    // widthに足りない分を空白で埋める
+    void appendPadded(std::string& out, std::string_view text, const FormatSpec& spec)
+    {
+      const std::size_t width = static_cast<std::size_t>(spec.width.value_or(0));
+      const std::size_t padding = width > text.size() ? width - text.size() : 0;
+      const bool left = spec.flags.find('-') != std::string::npos;
+      if (!left)
+      {
+        out.append(padding, ' ');
+      }
+      out += text;
+      if (left)
+      {
+        out.append(padding, ' ');
+      }
+    }
+
+    unsigned long long keepLowBytes(unsigned long long bits, std::size_t bytes)
+    {
+      return bytes >= sizeof(bits) ? bits : bits & ((1ull << (bytes * 8)) - 1);
+    }
+
+    void appendInteger(std::string& out, const std::string& prefix, const FormatSpec& spec, const LogFormatValue& value)
+    {
+      if (spec.conversion == 'd' || spec.conversion == 'i')
+      {
+        long long number = static_cast<long long>(value.bits);
+        if (spec.shortBytes == 1)
+        {
+          number = static_cast<signed char>(value.bits);
+        }
+        else if (spec.shortBytes == 2)
+        {
+          number = static_cast<short>(value.bits);
+        }
+        else if (!value.isSigned && number < 0)
+        {
+          // long longに収まらない正の数
+          appendWithSnprintf(out, prefix + "llu", value.bits);
+          return;
+        }
+        appendWithSnprintf(out, prefix + "lld", number);
+        return;
+      }
+
+      // Cではintより小さい型の値はintに広げて渡される
+      const std::size_t bytes = spec.shortBytes != 0 ? spec.shortBytes : (std::max)(value.bytes, sizeof(int));
+      appendWithSnprintf(out, prefix + "ll" + spec.conversion, keepLowBytes(value.bits, bytes));
+    }
+
+    // 値の種類が指定と合わなければ、何も足さずにfalseを返す
+    bool appendFormatted(std::string& out, const FormatSpec& spec, const LogFormatValue& value)
+    {
+      using Kind = LogFormatValue::Kind;
+
+      // snprintf()に渡す書式から、大きさの指定と種類の文字を除いたもの
+      std::string prefix = "%" + spec.flags;
+      if (spec.width)
+      {
+        prefix += std::to_string(*spec.width);
+      }
+      if (spec.precision)
+      {
+        prefix += "." + std::to_string(*spec.precision);
+      }
+
+      switch (spec.conversion)
+      {
+        case 's':
+        {
+          if (value.kind != Kind::text && value.kind != Kind::charPointer)
+          {
+            return false;
+          }
+          const std::size_t length = spec.precision ? static_cast<std::size_t>(*spec.precision) : std::string_view::npos;
+          appendPadded(out, value.text.substr(0, length), spec);
+          return true;
+        }
+        case 'c':
+        {
+          if (value.kind != Kind::integer)
+          {
+            return false;
+          }
+          const char letter = static_cast<char>(static_cast<unsigned char>(value.bits));
+          appendPadded(out, std::string_view(&letter, 1), spec);
+          return true;
+        }
+        case 'p':
+        {
+          if (value.kind != Kind::pointer && value.kind != Kind::charPointer)
+          {
+            return false;
+          }
+          appendWithSnprintf(out, prefix + "p", value.pointer);
+          return true;
+        }
+        case 'd':
+        case 'i':
+        case 'u':
+        case 'o':
+        case 'x':
+        case 'X':
+        {
+          if (value.kind != Kind::integer)
+          {
+            return false;
+          }
+          appendInteger(out, prefix, spec, value);
+          return true;
+        }
+        // 小数の指定
+        default:
+        {
+          double number = value.real;
+          if (value.kind == Kind::integer)
+          {
+            number = value.isSigned ? static_cast<double>(static_cast<long long>(value.bits)) : static_cast<double>(value.bits);
+          }
+          else if (value.kind != Kind::real)
+          {
+            return false;
+          }
+          appendWithSnprintf(out, prefix + spec.conversion, number);
+          return true;
+        }
+      }
+    }
+
+    // *に渡された値を読む
+    // intに収まる整数でなければ空を返す
+    std::optional<int> formatStarValue(const LogFormatValue& value)
+    {
+      const long long number = static_cast<long long>(value.bits);
+      // INT_MINはstd::abs()で正の数に直せないので除く
+      constexpr int limit = (std::numeric_limits<int>::max)();
+      if (value.kind != LogFormatValue::Kind::integer || number < -limit || number > limit)
+      {
+        return std::nullopt;
+      }
+      return static_cast<int>(number);
+    }
+
+#ifndef NDEBUG
+    const char* formatKindName(LogFormatValue::Kind kind)
+    {
+      switch (kind)
+      {
+        case LogFormatValue::Kind::integer:
+        {
+          return "an integer";
+        }
+        case LogFormatValue::Kind::real:
+        {
+          return "a number with a decimal point";
+        }
+        case LogFormatValue::Kind::pointer:
+        {
+          return "a pointer";
+        }
+        default:
+        {
+          return "a string";
+        }
+      }
+    }
+
+    // 警告が途中で改行されないよう、制御文字を置き換える
+    std::string formatForWarning(std::string_view format)
+    {
+      std::string shown;
+      for (const char c : format)
+      {
+        if (c == '\n')
+        {
+          shown += "\\n";
+        }
+        else
+        {
+          shown += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+        }
+      }
+      return shown;
+    }
+#endif
+
+    // 間違いがあれば警告を出して空を返す
+    // 警告は理由ごとに1回出す
+    std::optional<std::string> formatLog(std::string_view format, std::span<const LogFormatValue> values)
+    {
+      std::vector<FormatSpec> specs;
+      std::size_t needed = 0;
+      for (std::size_t at = format.find('%'); at != std::string_view::npos; at = format.find('%', specs.back().end))
+      {
+        const std::optional<FormatSpec> spec = parseFormatSpec(format, at);
+        if (!spec)
+        {
+#ifndef NDEBUG
+          static bool warned = false;
+          if (!warned)
+          {
+            warned = true;
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: printf() cannot use a %% in \"%s\", so nothing is printed (write %%%% to print a %%)", formatForWarning(format).c_str());
+          }
+#endif
+          return std::nullopt;
+        }
+        needed += spec->valueCount();
+        specs.push_back(*spec);
+      }
+
+      if (needed != values.size())
+      {
+#ifndef NDEBUG
+        static bool warned = false;
+        if (!warned)
+        {
+          warned = true;
+          SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: printf() needs %d values for \"%s\", but got %d, so nothing is printed", static_cast<int>(needed), formatForWarning(format).c_str(), static_cast<int>(values.size()));
+        }
+#endif
+        return std::nullopt;
+      }
+
+      std::string out;
+      std::size_t copied = 0;
+      std::size_t next = 0;
+      for (FormatSpec& spec : specs)
+      {
+        out += format.substr(copied, spec.begin - copied);
+        copied = spec.end;
+        if (spec.conversion == '%')
+        {
+          out += '%';
+          continue;
+        }
+
+        bool matched = true;
+        if (spec.widthFromValue)
+        {
+          const std::optional<int> width = formatStarValue(values[next]);
+          matched = width.has_value();
+          if (matched)
+          {
+            // 負の幅は左寄せを表す
+            spec.width = std::abs(*width);
+            if (*width < 0)
+            {
+              spec.flags += '-';
+            }
+            ++next;
+          }
+        }
+        if (matched && spec.precisionFromValue)
+        {
+          const std::optional<int> precision = formatStarValue(values[next]);
+          matched = precision.has_value();
+          if (matched)
+          {
+            // 負の桁数は省いたものとして扱う
+            if (*precision >= 0)
+            {
+              spec.precision = precision;
+            }
+            ++next;
+          }
+        }
+        matched = matched && appendFormatted(out, spec, values[next]);
+        if (!matched)
+        {
+#ifndef NDEBUG
+          static bool warned = false;
+          if (!warned)
+          {
+            warned = true;
+            const std::string written(format.substr(spec.begin, spec.end - spec.begin));
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Teller::Log: printf() cannot use %s for %s in \"%s\", so nothing is printed", formatKindName(values[next].kind), written.c_str(), formatForWarning(format).c_str());
+          }
+#endif
+          return std::nullopt;
+        }
+        ++next;
+      }
+      out += format.substr(copied);
+      return out;
     }
 
     const char* priorityPrefix(SDL_LogPriority priority)
@@ -632,6 +1080,16 @@ namespace Teller
 #if TELLER_LOG_ENABLED
     const std::lock_guard lock(Internal::logMutex());
     Internal::appendText(*state_, text);
+#endif
+  }
+
+  void Log::writeFormat([[maybe_unused]] std::string_view format, [[maybe_unused]] std::span<const Internal::LogFormatValue> values)
+  {
+#if TELLER_LOG_ENABLED
+    if (const std::optional<std::string> text = Internal::formatLog(format, values))
+    {
+      write(*text);
+    }
 #endif
   }
 }
