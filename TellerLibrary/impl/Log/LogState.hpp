@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,9 +60,38 @@ namespace Teller::Internal
     bool alwaysOnTop = false;
   };
 
+  // エスケープシーケンスで変わる文字の見た目
+  struct LogStyle
+  {
+    // 色は0xRRGGBB
+    // 空なら既定の色
+    std::optional<std::uint32_t> textColor;
+
+    // 空なら塗らない
+    std::optional<std::uint32_t> backgroundColor;
+
+    bool bold = false;
+    bool italic = false;
+    bool underline = false;
+    bool strikethrough = false;
+
+    bool operator==(const LogStyle&) const = default;
+  };
+
+  // 同じ見た目が続く範囲
+  struct LogStyleRun
+  {
+    std::size_t bytes = 0;
+    LogStyle style;
+  };
+
   struct LogLine
   {
+    // エスケープシーケンスは含まない
     std::string text;
+
+    // 行頭から順に並べ、bytesの合計はtextのバイト数と等しい
+    std::vector<LogStyleRun> runs;
 
     // 行に最初の文字が出た時刻
     // 空の行では改行した時刻
@@ -161,6 +191,19 @@ namespace Teller::Internal
     // logMutex()を取って触る
     std::deque<LogLine> lines{ LogLine() };
 
+    // 最後の行で次の文字を書く位置(行頭からのバイト数)
+    // logMutex()を取って触る
+    std::size_t writeByte = 0;
+
+    // 次に書く文字の見た目
+    // logMutex()を取って触る
+    LogStyle style;
+
+    // 読んでいる途中のエスケープシーケンス
+    // 複数のprint()に分けて渡されても続きから読む
+    // logMutex()を取って触る
+    std::string escape;
+
     // maxLinesを超えて消えた行の数
     // logMutex()を取って触る
     std::uint64_t droppedLines = 0;
@@ -194,7 +237,11 @@ namespace Teller::Internal
     }
   };
 
-  // 全てのLogのlines、showWarnings、maxLinesと、Logの一覧を守る
+  // 表示している位置も最初に戻す
+  // 呼ぶ側でlogMutex()を取る
+  void clearLogLines(LogState& state);
+
+  // 全てのLogのlinesと書く位置、showWarnings、maxLinesと、Logの一覧を守る
   // 警告を写す途中で別の警告が出ても止まらないよう再帰できる
   [[nodiscard]] std::recursive_mutex& logMutex();
 }

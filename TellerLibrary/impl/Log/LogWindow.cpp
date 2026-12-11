@@ -181,13 +181,6 @@ namespace Teller::Internal
       }
     }
 
-    void clearLines(LogState& state)
-    {
-      state.lines.assign(1, LogLine());
-      state.droppedLines = 0;
-      state.view = LogView();
-    }
-
     // 下端を超えた分はBeginChild()が戻す
     void updateScroll(LogState& state, float lineHeight, float areaHeight)
     {
@@ -248,10 +241,14 @@ namespace Teller::Internal
     }
 
     // ImGui::CalcTextSize()は切り上げるので使わない
+    float measureRange(const char* begin, const char* end)
+    {
+      return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, begin, end).x;
+    }
+
     float measureText(const std::string& text, std::size_t bytes)
     {
-      const char* begin = text.data();
-      return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, begin, begin + std::min(bytes, text.size())).x;
+      return measureRange(text.data(), text.data() + std::min(bytes, text.size()));
     }
 
     // マウスに近い文字の境目
@@ -364,6 +361,18 @@ namespace Teller::Internal
       bool newline = false;
     };
 
+    // 選んだ後に\rで上書きされると、文字の途中を指すことがあるので、文字の頭に戻す
+    std::size_t alignToChar(const std::string& text, std::size_t byte)
+    {
+      std::size_t aligned = std::min(byte, text.size());
+      // UTF-8の2バイト目以降を遡る
+      while (aligned > 0 && aligned < text.size() && (static_cast<unsigned char>(text[aligned]) & 0xC0) == 0x80)
+      {
+        --aligned;
+      }
+      return aligned;
+    }
+
     std::optional<LinePart> findLinePart(const LogState& state, const SelectionRange& range, std::size_t index)
     {
       const std::uint64_t line = state.droppedLines + index;
@@ -372,10 +381,10 @@ namespace Teller::Internal
         return std::nullopt;
       }
       // 選んだ後に行が短くなることがある
-      const std::size_t length = state.lines[index].text.size();
+      const std::string& text = state.lines[index].text;
       return LinePart{
-        .from = line == range.first.line ? std::min(range.first.byte, length) : 0,
-        .to = line == range.last.line ? std::min(range.last.byte, length) : length,
+        .from = line == range.first.line ? alignToChar(text, range.first.byte) : 0,
+        .to = line == range.last.line ? alignToChar(text, range.last.byte) : text.size(),
         .newline = line != range.last.line,
       };
     }
@@ -407,6 +416,85 @@ namespace Teller::Internal
       const ImVec2 max(right, position.y + lineHeight);
       ImGui::GetWindowDrawList()->AddRectFilled(min, max, selectionColor);
       return ImGui::IsMouseHoveringRect(min, max);
+    }
+
+    ImU32 toImColor(std::uint32_t rgb)
+    {
+      return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255);
+    }
+
+    // positionは行の左上
+    void drawBackgrounds(const LogLine& line, ImVec2 position, float lineHeight)
+    {
+      const char* begin = line.text.data();
+      float left = position.x;
+      for (const LogStyleRun& run : line.runs)
+      {
+        const char* end = begin + run.bytes;
+        const float right = left + measureRange(begin, end);
+        if (run.style.backgroundColor)
+        {
+          ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(left, position.y), ImVec2(right, position.y + lineHeight), toImColor(*run.style.backgroundColor));
+        }
+        begin = end;
+        left = right;
+      }
+    }
+
+    // positionは行の左上
+    void drawLineText(const LogLine& line, ImVec2 position, double textSize)
+    {
+      ImDrawList* drawList = ImGui::GetWindowDrawList();
+      const auto size = static_cast<float>(textSize);
+
+      const float baseline = std::floor(position.y + ImGui::GetFontBaked()->Ascent);
+      const float lineThickness = std::max(1.0f, std::round(size / 14.0f));
+
+      const char* begin = line.text.data();
+      float left = position.x;
+      for (const LogStyleRun& run : line.runs)
+      {
+        const LogStyle& style = run.style;
+        const char* end = begin + run.bytes;
+        const float right = left + measureRange(begin, end);
+        const ImU32 color = style.textColor ? toImColor(*style.textColor) : textColor;
+        const int firstVertex = drawList->VtxBuffer.Size;
+
+        // 太字は、Teller::Fontと同じ太さになるようずらして重ねる
+        // 大きい文字で間が空かないよう、途中にも重ねる
+        const float boldWidth = style.bold ? std::max(1.0f, std::floor(size / 10.0f)) : 0.0f;
+        const float boldStep = std::max(1.0f, std::ceil(boldWidth / 2.0f));
+        for (float shift = 0.0f; shift < boldWidth; shift += boldStep)
+        {
+          drawList->AddText(ImVec2(left + shift, position.y), color, begin, end);
+        }
+        drawList->AddText(ImVec2(left + boldWidth, position.y), color, begin, end);
+
+        // 斜体は、描いた文字の頂点を傾ける
+        if (style.italic)
+        {
+          // Teller::Fontの斜体とほぼ同じ傾き
+          constexpr float slant = 0.21f;
+          for (int i = firstVertex; i < drawList->VtxBuffer.Size; ++i)
+          {
+            ImVec2& vertex = drawList->VtxBuffer[i].pos;
+            vertex.x += (baseline - vertex.y) * slant;
+          }
+        }
+
+        if (style.underline)
+        {
+          const float top = baseline + lineThickness;
+          drawList->AddRectFilled(ImVec2(left, top), ImVec2(right, top + lineThickness), color);
+        }
+        if (style.strikethrough)
+        {
+          const float top = std::floor(baseline - size * 0.3f);
+          drawList->AddRectFilled(ImVec2(left, top), ImVec2(right, top + lineThickness), color);
+        }
+        begin = end;
+        left = right;
+      }
     }
 
     // 失敗したときは選択を残す
@@ -678,13 +766,19 @@ namespace Teller::Internal
         {
           const auto index = static_cast<std::size_t>(i);
 
-          // 文字の背景になるよう先に塗る
-          if (selection && drawSelection(state, *selection, index, ImGui::GetCursorScreenPos(), lineHeight) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+          const LogLine& line = state.lines[index];
+          const ImVec2 linePosition = ImGui::GetCursorScreenPos();
+
+          // 背景、選択、文字の順に重ねる
+          drawBackgrounds(line, linePosition, lineHeight);
+          if (selection && drawSelection(state, *selection, index, linePosition, lineHeight) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
           {
             copyRequested = true;
           }
-          const std::string& text = state.lines[index].text;
-          ImGui::TextUnformatted(text.data(), text.data() + text.size());
+          drawLineText(line, linePosition, state.textSize);
+
+          // ImDrawListに直接描いた分の大きさを、行の配置と横のスクロールに反映する
+          ImGui::Dummy(ImGui::CalcTextSize(line.text.data(), line.text.data() + line.text.size()));
         }
       }
       clipper.End();
@@ -759,7 +853,7 @@ namespace Teller::Internal
       ImGui::SameLine(0.0f, gap);
       if (ImGui::Button(clearLabel))
       {
-        clearLines(state);
+        clearLogLines(state);
       }
 
       ImGui::SameLine(0.0f, gap);
