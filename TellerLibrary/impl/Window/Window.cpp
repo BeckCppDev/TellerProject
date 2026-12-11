@@ -403,6 +403,19 @@ namespace Teller::Internal
       state.settings.backgroundColor = ColorAccess::fromRgb(static_cast<std::uint32_t>(rgb));
     }
 
+    // 大きさの変更から次の描画までの間、Windowsでは前の絵が拡大されずに左上に残る
+    // 残る絵を黒にするため、全画面とウインドウを切り替える直前に呼ぶ
+    void presentBlack(WindowState& state)
+    {
+      if (state.renderer == nullptr)
+      {
+        return;
+      }
+      SDL_SetRenderDrawColor(state.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+      SDL_RenderClear(state.renderer);
+      SDL_RenderPresent(state.renderer);
+    }
+
     void applyFullscreen(WindowState& state)
     {
       if (state.settings.fullscreen == FullscreenMode::windowed)
@@ -1636,6 +1649,10 @@ namespace Teller
       Internal::rememberWindowedRect(state);
     }
     state.settings.fullscreen = mode;
+    if (wasFullscreen != toFullscreen)
+    {
+      Internal::presentBlack(state);
+    }
     Internal::applyFullscreen(state);
     if (wasFullscreen && !toFullscreen)
     {
