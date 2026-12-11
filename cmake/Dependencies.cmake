@@ -5,6 +5,10 @@ set(SDL_SHARED OFF)
 set(SDL_STATIC ON)
 set(SDL_TEST_LIBRARY OFF)
 
+# direct3d11でDXGI_PRESENT_ALLOW_TEARINGを使わせず、ティアリングを防ぐ
+# 垂直同期はSDL_RenderPresent()が待ってゲームが遅れるので使わない
+set(HAVE_DXGI1_5_H OFF)
+
 # 更新時はURLとURL_HASHの両方を書き換える
 FetchContent_Declare(SDL3
   URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.zip

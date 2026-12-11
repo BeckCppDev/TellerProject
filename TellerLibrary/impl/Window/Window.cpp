@@ -405,6 +405,7 @@ namespace Teller::Internal
 
     // 大きさの変更から次の描画までの間、Windowsでは前の絵が拡大されずに左上に残る
     // 残る絵を黒にするため、全画面とウインドウを切り替える直前に呼ぶ
+    // 映る前に大きさを変えると前の絵が残るので、映るまで待つ
     void presentBlack(WindowState& state)
     {
       if (state.renderer == nullptr)
@@ -412,8 +413,15 @@ namespace Teller::Internal
         return;
       }
       SDL_SetRenderDrawColor(state.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
-      SDL_RenderClear(state.renderer);
-      SDL_RenderPresent(state.renderer);
+
+      // 垂直同期では、2回目のSDL_RenderPresent()が1回目の絵が映るまで待つ
+      SDL_SetRenderVSync(state.renderer, 1);
+      for (int i = 0; i < 2; ++i)
+      {
+        SDL_RenderClear(state.renderer);
+        SDL_RenderPresent(state.renderer);
+      }
+      SDL_SetRenderVSync(state.renderer, 0);
     }
 
     void applyFullscreen(WindowState& state)
