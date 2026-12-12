@@ -21,6 +21,7 @@ target_sources(TellerLibrary
       src/Teller/Random/Randomizer.hpp
       src/Teller/Smooth/Change.hpp
       src/Teller/Smooth/Easing.hpp
+      src/Teller/System/System.hpp
       src/Teller/Text/Font.hpp
       src/Teller/Text/Text.hpp
       src/Teller/Units/Anchor.hpp
@@ -96,6 +97,16 @@ target_sources(TellerLibrary
     third_party/freeverb/freeverb.hpp
 )
 target_include_directories(TellerLibrary PRIVATE impl)
+
+# Teller::SystemはビルドするOSの実装だけを入れる
+if(WIN32)
+  target_sources(TellerLibrary PRIVATE impl/System/Windows/System.cpp)
+  target_link_libraries(TellerLibrary PRIVATE user32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(TellerLibrary PRIVATE impl/System/Linux/System.cpp)
+else()
+  message(FATAL_ERROR "TellerLibrary supports only Windows and Linux")
+endif()
 
 # third_party/はライブラリの中からだけ使い、警告を出さない
 target_include_directories(TellerLibrary SYSTEM PRIVATE third_party)

@@ -213,6 +213,12 @@ namespace Teller::Internal
     {
       return;
     }
+    // JISキーボードの「半角/全角」はSDL_SCANCODE_GRAVEで届き、Windowsが離した通知を次に押すまで送らないので読まない
+    // 文字を打つキー(USの`など)と見分けるため、OSの配列で文字を打たないときに限る
+    if (scancode == SDL_SCANCODE_GRAVE && SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true) == SDLK_UNKNOWN)
+    {
+      return;
+    }
     for (const KeyboardLink& keyboard : keyboards())
     {
       if (keyboard.state->window != window)

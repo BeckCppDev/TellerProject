@@ -15,6 +15,7 @@
 #include <Teller/Random/Randomizer.hpp>
 #include <Teller/Smooth/Change.hpp>
 #include <Teller/Smooth/Easing.hpp>
+#include <Teller/System/System.hpp>
 #include <Teller/Text/Font.hpp>
 #include <Teller/Text/Text.hpp>
 #include <Teller/Units/Anchor.hpp>

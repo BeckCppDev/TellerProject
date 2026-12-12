@@ -9,6 +9,7 @@ namespace Teller
 
   // 記号のキーを読むときに使うキーボードの配列
   // OSの配列の設定は使わない
+  // OSの配列に合わせるときは、System::getKeyboardLayout()が返す値を渡す
   enum class Layout
   {
     us,
@@ -141,6 +142,7 @@ namespace Teller
     // 記号のキーは位置ではなく、getLayout()の配列でその記号を打つキーで読む
     // Shiftが要る記号はShiftを押しているときだけ、要らない記号はShiftを押していないときだけ反応する
     // 記号の判定には実際に押したキーとShiftだけを使い、セッターで押したShiftは使わない
+    // JISキーボードの「半角/全角」は、US配列の`の位置にあるが、離した通知が届かないので読まない
     [[nodiscard]] virtual ButtonState getExclamation() const;
     [[nodiscard]] virtual ButtonState getDoubleQuote() const;
     [[nodiscard]] virtual ButtonState getHash() const;
