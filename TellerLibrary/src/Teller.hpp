@@ -17,6 +17,9 @@
 #include <Teller/System/System.hpp>
 #include <Teller/Text/Font.hpp>
 #include <Teller/Text/Text.hpp>
+#include <Teller/Undertale/Mod.hpp>
+#include <Teller/Undertale/Speaker.hpp>
+#include <Teller/Undertale/Talk.hpp>
 #include <Teller/Units/Anchor.hpp>
 #include <Teller/Units/Color.hpp>
 #include <Teller/Units/Degrees.hpp>

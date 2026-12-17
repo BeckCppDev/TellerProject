@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace Teller::Internal {
@@ -89,6 +90,16 @@ struct ImageState {
   std::map<int, std::unique_ptr<DrawnImageState>> drawn; // キーは番号
 
   int nextId = 0;
+};
+
+// 1コマのImageの作成
+struct ImageAccess {
+  [[nodiscard]] static Image make(Layer &layer,
+                                  std::shared_ptr<ImageData> data) {
+    auto frames = std::make_shared<ImageFrames>();
+    frames->push_back(std::move(data));
+    return Image(std::make_unique<ImageState>(layer, std::move(frames)));
+  }
 };
 
 const ImageData &currentFrame(const DrawnImageState &drawn);

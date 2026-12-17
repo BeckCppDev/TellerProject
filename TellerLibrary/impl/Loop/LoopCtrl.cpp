@@ -107,6 +107,12 @@ void requireLoopCtrl(const char *caller) {
 
 void requestQuit() { clockState.running = false; }
 
+void LoopAccess::setCycle(LoopCtrl &loop, int logic, int display) {
+  loop.logic_ = logic;
+  loop.display_ = display;
+  clockState.logicFps = logic;
+}
+
 // frame / displayFps >= logicTick / logicFpsの最小値
 std::uint64_t firstDisplayFrame(int logicFps, int displayFps,
                                 std::uint64_t logicTick) {

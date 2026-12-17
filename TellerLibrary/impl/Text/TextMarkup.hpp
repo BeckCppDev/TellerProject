@@ -69,6 +69,7 @@ struct TextDelay {
   std::int64_t waitFrames = 0;      // [wait=10_frames]など
   TextPace pace = TextPace::none;
   double lettersPerSecond = 0.0; // tagged用(0なら間隔なし)
+  bool inSpeedTag = false;       // 1文字目でも有効
 };
 
 // タグを除いた文(delaysとstylesはlettersと同じ順)

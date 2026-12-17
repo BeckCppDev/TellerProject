@@ -137,6 +137,12 @@ struct TextState {
   mutable std::vector<std::unique_ptr<TextLayoutEntry>> layouts;
 };
 
+struct TextAccess {
+  [[nodiscard]] static const TextState &stateOf(const Text &text) {
+    return *text.state_;
+  }
+};
+
 const TextScript &scriptFor(const TextState &text, const FontLook &look,
                             const std::vector<std::string> &values);
 

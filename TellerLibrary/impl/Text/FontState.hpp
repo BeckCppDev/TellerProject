@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +57,14 @@ struct CachedGlyph {
   int advance = 0;
 };
 
+// 本家の文字の間隔
+struct TextGrid {
+  int wrapWidth = 0;
+  bool asterisk = false; // 段落ごとの＊
+
+  [[nodiscard]] bool operator==(const TextGrid &) const = default;
+};
+
 // 変更時は再配置
 struct FontLook {
   double size = 16.0;                    // 1emのpx(範囲内に補正済み)
@@ -67,6 +76,7 @@ struct FontLook {
   bool underline = false;
   bool strikethrough = false;
   Anchor anchor = Anchor::center;
+  std::optional<TextGrid> grid; // なければ通常の配置
 
   [[nodiscard]] bool operator==(const FontLook &) const = default;
 };
@@ -112,6 +122,8 @@ struct FontState {
 
   bool wrap = false; // FontLookの対象外(幅は文ごとに別)
 
+  std::optional<TextGrid> grid; // あればwrapより優先
+
   // 前の周期の値(初回のupdate()まで無効)
   bool hasPrevious = false;
   FontLook previous{};
@@ -121,6 +133,10 @@ struct FontState {
   Transition outlineTransition;
   Transition speedTransition;
   Transition outlineColorTransition;
+};
+
+struct FontAccess {
+  [[nodiscard]] static FontState &stateOf(Font &font) { return *font.state_; }
 };
 
 // 範囲内に補正済み

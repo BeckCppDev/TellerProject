@@ -188,6 +188,7 @@ FontLook currentLook(const FontState &font) {
       .underline = font.underline,
       .strikethrough = font.strikethrough,
       .anchor = font.anchor,
+      .grid = font.grid,
   };
 }
 

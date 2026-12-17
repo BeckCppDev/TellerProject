@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace Teller {
+class LoopCtrl;
+}
+
 namespace Teller::Internal {
 [[nodiscard]] int clockFps(); // LoopCtrlの作成前は30
 [[nodiscard]] bool isClockActive();
@@ -11,6 +15,12 @@ namespace Teller::Internal {
 void requireLoopCtrl(const char *caller);
 
 void requestQuit();
+
+// 最初のupdate()の前に限る
+// 周期は1以上であること
+struct LoopAccess {
+  static void setCycle(LoopCtrl &loop, int logic, int display);
+};
 
 // logicTick回目の処理に対応する最初の描画番号
 // 番号は0から

@@ -82,6 +82,89 @@ bool staysOnPreviousLine(char32_t letter) {
   return letters.find(letter) != std::u32string_view::npos;
 }
 
+// 本家の日本語版と同じ横幅
+int gridWidthOf(char32_t letter, bool japanese) {
+  if (!japanese) {
+    return 16;
+  }
+  if (letter == U' ' || letter >= 0xFF61) {
+    return 14;
+  }
+  if (letter < 0x0400 || letter == 0x2013) {
+    return 16;
+  }
+  return 26;
+}
+
+// 本家の日本語版と同じフォント
+constexpr std::string_view originalFontFamily = "JF Dot Shinonome Gothic 14";
+
+// 本家と同じ描画位置のずれ(右が正)
+int gridShiftOf(const std::u32string &letters, std::size_t index,
+                bool isOriginalFont) {
+  // 本家のフォントデータ固有のずれ
+  constexpr std::u32string_view shifted =
+      U"うぉかアスチドｭｮｯｰｱｲｶｷｸｹｺｼｽｾﾀﾁﾂﾃﾄﾅﾆﾈﾉﾊﾌﾍﾏﾐﾑﾒﾓﾔﾕﾖﾗﾙﾚﾛﾜﾝﾞﾟ";
+  const char32_t letter = letters[index];
+  int shift = 0;
+  if (isOriginalFont && shifted.find(letter) != std::u32string_view::npos) {
+    shift += 2;
+  }
+
+  // 全角文字の直後の半角文字
+  if (index > 0 && (letter < 0x0400 || letter == 0x2013)) {
+    const char32_t previous = letters[index - 1];
+    if (previous >= 0x0400 && previous < 0xFF01 && previous != 0x2013 &&
+        previous != 0x3000) {
+      shift += 2;
+    }
+  }
+  return shift;
+}
+
+// 折り返せる文字が1つでもあれば日本語
+bool isJapanese(const std::u32string &letters) {
+  return std::ranges::any_of(letters, breaksBetweenLetters);
+}
+
+// 空の段落は対象外
+void addAsterisks(TextScript &script, const TextStyle &baseStyle) {
+  const char32_t mark = isJapanese(script.letters) ? U'\uFF0A' : U'*';
+
+  std::u32string letters;
+  std::vector<TextDelay> delays;
+  std::vector<TextStyle> styles;
+  const auto add = [&](char32_t letter, const TextDelay &delay,
+                       const TextStyle &style) {
+    letters.push_back(letter);
+    delays.push_back(delay);
+    styles.push_back(style);
+  };
+
+  bool paragraphStart = true;
+  for (std::size_t index = 0; index < script.letters.size(); ++index) {
+    const char32_t letter = script.letters[index];
+    TextDelay delay = script.delays[index];
+    if (paragraphStart && letter != U'\n') {
+      TextDelay following;
+      following.pace = TextPace::font;
+      if (delay.inSpeedTag) {
+        following.inSpeedTag = true;
+        following.pace = TextPace::tagged;
+        following.lettersPerSecond = delay.lettersPerSecond;
+      }
+      add(mark, delay, baseStyle); // 最初の文字の待ちを継承
+      add(U' ', following, baseStyle);
+      delay = following;
+    }
+    add(letter, delay, script.styles[index]);
+    paragraphStart = letter == U'\n';
+  }
+  script.letters = std::move(letters);
+  script.delays = std::move(delays);
+  script.styles = std::move(styles);
+}
+
 struct LetterWidth {
   int kerning = 0; // 行頭では0
   int advance = 0;
@@ -94,9 +177,12 @@ struct LineBreaks {
 };
 
 // 改行とwrapWidthによる行分割
+// indentsは折り返し後の行頭の幅(空なら全て0)
+// inBoxなら行頭禁止文字の超過は1文字まで
 LineBreaks breakLines(const std::u32string &letters,
                       const std::vector<LetterWidth> &widths,
-                      std::optional<int> wrapWidth) {
+                      std::optional<int> wrapWidth,
+                      const std::vector<int> &indents, bool inBox) {
   const std::size_t count = letters.size();
   LineBreaks breaks;
   breaks.lineOf.assign(count, 0);
@@ -104,6 +190,7 @@ LineBreaks breakLines(const std::u32string &letters,
 
   std::size_t line = 0;
   std::size_t lineBegin = 0;
+  std::size_t paragraphBegin = 0;
   int lineWidth = 0;
 
   bool lineHasLetter = false; // 空白のみの行は折り返しなし
@@ -128,7 +215,7 @@ LineBreaks breakLines(const std::u32string &letters,
     }
     ++line;
     lineBegin = index;
-    lineWidth = 0;
+    lineWidth = indents.empty() ? 0 : indents[index];
     lineHasLetter = false;
   };
 
@@ -144,6 +231,10 @@ LineBreaks breakLines(const std::u32string &letters,
     if (isSpace(letter) || staysOnPreviousLine(letter)) {
       return false;
     }
+    // ＊だけの行の防止
+    if (!indents.empty() && index == paragraphBegin + 2) {
+      return false;
+    }
     const char32_t previous = letters[index - 1];
     return isSpace(previous) || breaksBetweenLetters(previous) ||
            breaksBetweenLetters(letter);
@@ -155,6 +246,7 @@ LineBreaks breakLines(const std::u32string &letters,
       breaks.lineOf[index] = line;
       ++line;
       lineBegin = index + 1;
+      paragraphBegin = index + 1;
       lineWidth = 0;
       lineHasLetter = false;
       ++index;
@@ -174,8 +266,11 @@ LineBreaks breakLines(const std::u32string &letters,
 
     // 行末の空白と行頭禁止文字は超過可
     std::size_t fitEnd = end;
-    while (fitEnd > index && (isSpace(letters[fitEnd - 1]) ||
-                              staysOnPreviousLine(letters[fitEnd - 1]))) {
+    bool canHang = true;
+    while (fitEnd > index &&
+           (isSpace(letters[fitEnd - 1]) ||
+            (canHang && staysOnPreviousLine(letters[fitEnd - 1])))) {
+      canHang = !inBox || isSpace(letters[fitEnd - 1]);
       --fitEnd;
     }
 
@@ -192,7 +287,9 @@ LineBreaks breakLines(const std::u32string &letters,
     // 1行を超える単語は途中で分割
     for (; index < end; ++index) {
       const char32_t letter = letters[index];
-      if (lineHasLetter && !isSpace(letter) && !staysOnPreviousLine(letter) &&
+      const bool hangs =
+          staysOnPreviousLine(letter) && (!inBox || lineWidth <= *wrapWidth);
+      if (lineHasLetter && !isSpace(letter) && !hangs &&
           lineWidth + widthOf(index) > *wrapWidth) {
         startLine(index);
       }
@@ -240,6 +337,11 @@ TextLayout layOut(FontState &font, const TextScript &script,
 
   MetricsCache cache(*font.file);
 
+  const std::optional<TextGrid> &grid = look.grid;
+  const bool japanese = grid.has_value() && isJapanese(script.letters);
+  const bool isOriginalFont =
+      japanese && font.file->isFamily(originalFontFamily);
+
   // 折り返し用の幅の測定
   std::vector<LetterWidth> widths(count);
   std::vector<int> glyphs(count, -1); // -1は改行かサイズ0
@@ -256,16 +358,40 @@ TextLayout layOut(FontState &font, const TextScript &script,
     const int glyph = font.file->glyphIndex(codepoint);
     glyphs[index] = glyph;
 
-    // 異なるサイズ間はカーニングなし
-    if (previousGlyph >= 0 && previousSize == size) {
-      widths[index].kerning = font.file->kerning(previousGlyph, glyph, size);
+    if (grid) {
+      widths[index].advance = gridWidthOf(codepoint, japanese);
+    } else {
+      // 異なるサイズ間はカーニングなし
+      if (previousGlyph >= 0 && previousSize == size) {
+        widths[index].kerning = font.file->kerning(previousGlyph, glyph, size);
+      }
+      widths[index].advance =
+          findGlyph(font, glyph, size, glyphStyleOf(look, textStyle)).advance;
     }
-    widths[index].advance =
-        findGlyph(font, glyph, size, glyphStyleOf(look, textStyle)).advance;
     previousGlyph = glyph;
     previousSize = size;
   }
-  const LineBreaks breaks = breakLines(script.letters, widths, wrapWidth);
+
+  // 折り返し後の字下げ(＊と空白の幅)
+  std::vector<int> indents;
+  if (grid && grid->asterisk) {
+    indents.assign(count, 0);
+    std::size_t begin = 0;
+    while (begin < count) {
+      std::size_t end = begin;
+      while (end < count && script.letters[end] != U'\n') {
+        ++end;
+      }
+      if (end > begin + 1) {
+        std::fill(indents.begin() + static_cast<std::ptrdiff_t>(begin),
+                  indents.begin() + static_cast<std::ptrdiff_t>(end),
+                  widths[begin].advance + widths[begin + 1].advance);
+      }
+      begin = end + 1;
+    }
+  }
+  const LineBreaks breaks =
+      breakLines(script.letters, widths, wrapWidth, indents, grid.has_value());
 
   const std::vector<double> sizes = lineSizes(script, breaks);
   std::vector<int> baselines;
@@ -275,7 +401,7 @@ TextLayout layOut(FontState &font, const TextScript &script,
     const LineMetrics lineMetrics = cache.get(size);
     lastTop = nextTop;
     baselines.push_back(nextTop + lineMetrics.ascent);
-    nextTop += lineMetrics.lineSkip;
+    nextTop += grid ? (japanese ? 38 : 36) : lineMetrics.lineSkip;
   }
   layout.height = lastTop + cache.get(sizes.back()).height;
 
@@ -286,7 +412,9 @@ TextLayout layOut(FontState &font, const TextScript &script,
     const std::size_t line = breaks.lineOf[index];
     const bool lineStart = index == 0 || line != breaks.lineOf[index - 1];
     if (lineStart) {
-      penX = 0;
+      const bool paragraphStart =
+          index == 0 || script.letters[index - 1] == U'\n';
+      penX = paragraphStart || indents.empty() ? 0 : indents[index];
     }
     const TextStyle &textStyle = script.styles[index];
     LetterPlace &place = layout.letters[index];
@@ -312,8 +440,11 @@ TextLayout layOut(FontState &font, const TextScript &script,
     const GlyphStyle style = glyphStyleOf(look, textStyle);
     // 追加後も参照は有効
     const CachedGlyph &cached = findGlyph(font, glyph, size, style);
+    const int shift =
+        japanese ? gridShiftOf(script.letters, index, isOriginalFont) : 0;
     if (cached.image != nullptr) {
-      layout.fills.push_back({cached.image, static_cast<double>(cached.left),
+      layout.fills.push_back({cached.image,
+                              static_cast<double>(cached.left + shift),
                               static_cast<double>(cached.top), index});
     }
     if (textStyle.outline > 0) {
@@ -321,24 +452,25 @@ TextLayout layOut(FontState &font, const TextScript &script,
       ringStyle.outline = textStyle.outline;
       const CachedGlyph &ring = findGlyph(font, glyph, size, ringStyle);
       if (ring.image != nullptr) {
-        layout.rings.push_back({ring.image, static_cast<double>(ring.left),
+        layout.rings.push_back({ring.image,
+                                static_cast<double>(ring.left + shift),
                                 static_cast<double>(ring.top), index});
       }
     }
 
     // 空白も対象
-    if ((textStyle.underline || textStyle.strikethrough) &&
-        cached.advance > 0) {
+    const int advance = widths[index].advance;
+    if ((textStyle.underline || textStyle.strikethrough) && advance > 0) {
       const LineMetrics ringMetrics =
           textStyle.outline > 0
               ? font.file->lineMetrics(size, textStyle.outline)
               : metrics;
       const auto addLine = [&](int fillTop, int ringTop) {
         layout.fills.push_back(
-            {findLineImage(font, cached.advance, metrics.lineThickness), 0.0,
+            {findLineImage(font, advance, metrics.lineThickness), 0.0,
              static_cast<double>(lineTop + fillTop), index});
         if (textStyle.outline > 0) {
-          const int ringWidth = cached.advance + 2 * textStyle.outline;
+          const int ringWidth = advance + 2 * textStyle.outline;
           layout.rings.push_back(
               {findLineImage(font, ringWidth, ringMetrics.lineThickness),
                static_cast<double>(-textStyle.outline),
@@ -353,7 +485,7 @@ TextLayout layOut(FontState &font, const TextScript &script,
       }
     }
 
-    penX += cached.advance;
+    penX += advance;
     lineWidths[line] = penX;
   }
 
@@ -380,6 +512,9 @@ TextLayoutEntry &entryFor(const TextState &text, const FontLook &look,
   entry->look = look;
   entry->values = values;
   entry->script = parseTextMarkup(text.markup, baseStyleOf(look), values);
+  if (look.grid && look.grid->asterisk) {
+    addAsterisks(entry->script, baseStyleOf(look));
+  }
   text.layouts.push_back(std::move(entry));
   return *text.layouts.back();
 }
@@ -524,6 +659,9 @@ const TextLayout *layoutFor(const TextState &text, FontState &font,
 
 std::optional<int> wrapWidthOf(const DrawnTextState &drawn,
                                const FontState &font) {
+  if (font.grid) {
+    return std::max(font.grid->wrapWidth, 0);
+  }
   if (!font.wrap) {
     return std::nullopt;
   }

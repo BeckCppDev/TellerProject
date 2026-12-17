@@ -17,7 +17,8 @@ class Text;
 
 namespace Internal {
 struct FontState;
-}
+struct FontAccess;
+} // namespace Internal
 
 // フォントと文字の設定
 // 変更は使用中の文にも反映
@@ -88,6 +89,7 @@ public:
 
 private:
   friend class Text;
+  friend struct Internal::FontAccess;
 
   std::shared_ptr<Internal::FontState> state_; // Textはweak_ptrで参照
 };

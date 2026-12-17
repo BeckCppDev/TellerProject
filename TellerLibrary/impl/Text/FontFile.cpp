@@ -80,6 +80,15 @@ int FontFile::glyphIndex(char32_t codepoint) const {
   return stbtt_FindGlyphIndex(&impl_->info, static_cast<int>(codepoint));
 }
 
+bool FontFile::isFamily(std::string_view name) const {
+  int length = 0;
+  const char *family =
+      stbtt_GetFontNameString(&impl_->info, &length, STBTT_PLATFORM_ID_MAC,
+                              STBTT_MAC_EID_ROMAN, STBTT_MAC_LANG_ENGLISH, 1);
+  return family != nullptr &&
+         std::string_view(family, static_cast<std::size_t>(length)) == name;
+}
+
 int FontFile::kerning(int leftGlyph, int rightGlyph, double size) const {
   const int units =
       stbtt_GetGlyphKernAdvance(&impl_->info, leftGlyph, rightGlyph);

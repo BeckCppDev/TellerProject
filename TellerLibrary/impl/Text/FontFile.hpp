@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string_view>
 #include <vector>
 
 // stb_truetypeの型はFontFile.cpp専用
@@ -51,6 +52,9 @@ public:
   FontFile &operator=(const FontFile &) = delete;
 
   [[nodiscard]] int glyphIndex(char32_t codepoint) const; // なければ0
+
+  // 英語のファミリー名と比較
+  [[nodiscard]] bool isFamily(std::string_view name) const;
 
   // sizeは1emのpx
   [[nodiscard]] int kerning(int leftGlyph, int rightGlyph, double size) const;

@@ -24,6 +24,9 @@ target_sources(TellerLibrary
       src/Teller/System/System.hpp
       src/Teller/Text/Font.hpp
       src/Teller/Text/Text.hpp
+      src/Teller/Undertale/Mod.hpp
+      src/Teller/Undertale/Speaker.hpp
+      src/Teller/Undertale/Talk.hpp
       src/Teller/Units/Anchor.hpp
       src/Teller/Units/Color.hpp
       src/Teller/Units/Degrees.hpp
@@ -89,6 +92,14 @@ target_sources(TellerLibrary
     impl/Text/TextMarkup.cpp
     impl/Text/TextMarkup.hpp
     impl/Text/TextState.hpp
+    impl/Undertale/Mod.cpp
+    impl/Undertale/ModState.hpp
+    impl/Undertale/Speaker.cpp
+    impl/Undertale/SpeakerState.hpp
+    impl/Undertale/Talk.cpp
+    impl/Undertale/TalkBox.cpp
+    impl/Undertale/TalkBox.hpp
+    impl/Undertale/TalkState.hpp
     impl/Units/ColorAccess.hpp
     impl/Units/OctavesToPercent.hpp
     impl/Units/TruncatedPixels.hpp

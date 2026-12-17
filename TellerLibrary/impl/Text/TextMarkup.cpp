@@ -422,13 +422,12 @@ struct MarkupReader {
     TextDelay delay = pending;
     pending = TextDelay{};
     if (letter != U'\n') { // 改行は間隔なし
+      if (speeds.back().has_value()) {
+        delay.inSpeedTag = true;
+        delay.lettersPerSecond = *speeds.back();
+      }
       if (hasLetter) {
-        if (speeds.back().has_value()) {
-          delay.pace = TextPace::tagged;
-          delay.lettersPerSecond = *speeds.back();
-        } else {
-          delay.pace = TextPace::font;
-        }
+        delay.pace = delay.inSpeedTag ? TextPace::tagged : TextPace::font;
       }
       hasLetter = true;
     }

@@ -18,6 +18,7 @@ class Text;
 
 namespace Internal {
 struct TextState;
+struct TextAccess;
 
 // {}に渡せる型
 template <class T>
@@ -171,6 +172,8 @@ protected:
   virtual void setValueItem(int index, const std::optional<std::string> &value);
 
 private:
+  friend struct Internal::TextAccess;
+
   std::unique_ptr<Internal::TextState> state_;
 };
 } // namespace Teller

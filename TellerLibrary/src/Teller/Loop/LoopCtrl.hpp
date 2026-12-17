@@ -5,6 +5,10 @@
 #include <concepts>
 
 namespace Teller {
+namespace Internal {
+struct LoopAccess;
+}
+
 // 数値としては処理の周期
 struct LoopCycle {
   int logic = 0;
@@ -52,6 +56,8 @@ public:
   void setRunWhileHeld(T) = delete;
 
 private:
+  friend struct Internal::LoopAccess;
+
   int logic_;
   int display_;
   bool runWhileHeld_ = true;

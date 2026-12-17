@@ -14,7 +14,8 @@ class Layer;
 
 namespace Internal {
 struct ImageState;
-}
+struct ImageAccess;
+} // namespace Internal
 
 // 描画中の画像1つ
 class DrawnImage {
@@ -155,6 +156,11 @@ public:
   [[nodiscard]] virtual DrawnImage operator[](int id);
 
 private:
+  friend struct Internal::ImageAccess;
+
+  // ImageAccess用
+  explicit Image(std::unique_ptr<Internal::ImageState> state);
+
   std::unique_ptr<Internal::ImageState> state_;
 };
 } // namespace Teller

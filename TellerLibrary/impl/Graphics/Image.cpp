@@ -565,6 +565,9 @@ Image::Image(Layer &layer, Internal::AssetPathList paths)
     : state_(std::make_unique<Internal::ImageState>(
           layer, Internal::makeFrames(paths.paths))) {}
 
+Image::Image(std::unique_ptr<Internal::ImageState> state)
+    : state_(std::move(state)) {}
+
 Image::~Image() = default;
 
 Image::Image(const Image &other)
